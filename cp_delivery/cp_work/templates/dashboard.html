@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Dashboard – Codebase Copilot</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Interactive graph and charts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+</head>
+<body class="dashboard-page">
+
+    <!-- Top Navigation Bar -->
+    <header class="dash-header">
+        <div class="dash-nav-left">
+            <a href="/" class="dash-logo">
+                <span class="logo-icon">⚡</span>
+                <span class="logo-text">CODEBASE <strong>COPILOT</strong></span>
+            </a>
+            <div class="repo-badge-box">
+                <span class="repo-icon">📦</span>
+                <span id="repo-title-header" class="repo-name-text">Loading...</span>
+                <span id="repo-type-tag" class="tech-tag">Repository</span>
+            </div>
+        </div>
+        <div class="dash-nav-right">
+            <a href="/dashboard" class="btn btn-outline-sm">My dashboard</a>
+            <form action="{{ url_for('logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-outline-sm" type="submit">Log out</button>
+            </form>
+            <a href="/download-project" class="btn btn-outline-sm" style="color:#93c5fd; border-color:rgba(59, 130, 246, 0.4);">
+                ⬇️ Download Project (.zip)
+            </a>
+            <a href="/download-bundle" class="btn btn-outline-sm">
+                📦 Single File (.py)
+            </a>
+            <button class="btn btn-outline-sm" onclick="exportMarkdownDoc()">
+                ⬇️ Export README.md
+            </button>
+            <button class="btn btn-outline-sm" onclick="exportJsonReport()">
+                📄 Export JSON Audit
+            </button>
+            <a href="/" class="btn btn-primary-sm">
+                🔍 New Analysis
+            </a>
+        </div>
+    </header>
+
+    <div class="dash-layout">
+        <!-- Sidebar Navigation Tabs -->
+        <aside class="dash-sidebar">
+            <div class="sidebar-menu">
+                <button class="menu-item active" onclick="switchTab('tab-overview', this)">
+                    <span class="menu-icon">📊</span>
+                    <span class="menu-label">Overview & Metrics</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-repo', this)">
+                    <span class="menu-icon">📁</span>
+                    <span class="menu-label">Repository & Tree</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-understanding', this)">
+                    <span class="menu-icon">🧠</span>
+                    <span class="menu-label">Code Understanding</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-chat', this)"><span class="menu-icon">💬</span><span class="menu-label">Chat with Repository</span></button>
+                <button class="menu-item" onclick="switchTab('tab-code', this)"><span class="menu-icon">🧾</span><span class="menu-label">Code Viewer & Search</span></button>
+                <button class="menu-item" onclick="switchTab('tab-context', this)"><span class="menu-icon">🧩</span><span class="menu-label">LLM Context Builder</span></button>
+                <button class="menu-item" onclick="switchTab('tab-bugs', this)">
+                    <span class="menu-icon">🐛</span>
+                    <span class="menu-label">Bug Detection</span>
+                    <span id="bug-count-badge" class="nav-badge red">0</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-review', this)">
+                    <span class="menu-icon">🔍</span>
+                    <span class="menu-label">Code Review & Smells</span>
+                    <span id="review-grade-badge" class="nav-badge green">A</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-docs', this)">
+                    <span class="menu-icon">📖</span>
+                    <span class="menu-label">Generated Docs</span>
+                </button>
+                <button class="menu-item" onclick="switchTab('tab-improvements', this)">
+                    <span class="menu-icon">⚡</span>
+                    <span class="menu-label">Improvements</span>
+                    <span id="imp-count-badge" class="nav-badge blue">0</span>
+                </button>
+            </div>
+
+            <!-- Repository Quick Summary in Sidebar -->
+            <div class="sidebar-card">
+                <h4>Health Rating</h4>
+                <div class="grade-meter-container">
+                    <div id="grade-display" class="grade-circle">A</div>
+                    <div class="grade-meta">
+                        <div id="quality-score-text" class="score-num">-- / 100</div>
+                        <div id="maintainability-text" class="score-sub">Maintainability</div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="dash-main">
+
+            <section class="repository-info-card" aria-labelledby="repository-info-title">
+                <div class="repository-info-heading">
+                    <div><span class="auth-eyebrow">GITHUB REPOSITORY</span><h2 id="repository-info-title">Repository overview</h2></div>
+                    <a id="repository-info-link" class="btn btn-outline-sm hidden" target="_blank" rel="noopener noreferrer">Open on GitHub ↗</a>
+                </div>
+                <div id="repository-info-grid" class="repository-info-grid">
+                    <p class="repository-info-empty">Loading repository information…</p>
+                </div>
+            </section>
+
+            <!-- Top Metric Counters Grid -->
+            <div class="metrics-grid">
+                <div class="metric-card">
+                    <div class="metric-icon blue">📁</div>
+                    <div class="metric-info">
+                        <span class="metric-value" id="stat-files">0</span>
+                        <span class="metric-title">Total Files</span>
+                    </div>
+                    <span class="metric-sub" id="stat-folders">0 Folders</span>
+                </div>
+
+                <div class="metric-card">
+                    <div class="metric-icon green">📝</div>
+                    <div class="metric-info">
+                        <span class="metric-value" id="stat-loc">0</span>
+                        <span class="metric-title">Lines of Code</span>
+                    </div>
+                    <span class="metric-sub" id="stat-sloc">0 Code Lines</span>
+                </div>
+
+                <div class="metric-card">
+                    <div class="metric-icon red">🐛</div>
+                    <div class="metric-info">
+                        <span class="metric-value" id="stat-issues">0</span>
+                        <span class="metric-title">Issues Found</span>
+                    </div>
+                    <span class="metric-sub" id="stat-critical-count">0 Critical</span>
+                </div>
+
+                <div class="metric-card">
+                    <div class="metric-icon purple">🧩</div>
+                    <div class="metric-info">
+                        <span class="metric-value" id="stat-functions">0</span>
+                        <span class="metric-title">Functions & Classes</span>
+                    </div>
+                    <span class="metric-sub" id="stat-doc-coverage">0% Documented</span>
+                </div>
+            </div>
+
+            <!-- 3 CHARTS SECTION -->
+            <div class="charts-row">
+                <!-- Chart 1: Connected Line Graph (LOC by File) -->
+                <div class="chart-card">
+                    <div class="chart-header">
+                        <h3>📈 Connected Line Graph: Code Volume by Top Files</h3>
+                        <span class="chart-tag">Distribution</span>
+                    </div>
+                    <div class="chart-canvas-wrapper">
+                        <canvas id="lineChartLOC"></canvas>
+                    </div>
+                </div>
+
+                <!-- Chart 2: Bug Severity Pie/Doughnut Chart -->
+                <div class="chart-card">
+                    <div class="chart-header">
+                        <h3>🎯 Bug Severity Breakdown</h3>
+                        <span class="chart-tag">Security & Bugs</span>
+                    </div>
+                    <div class="chart-canvas-wrapper">
+                        <canvas id="pieChartBugs"></canvas>
+                    </div>
+                </div>
+
+                <!-- Chart 3: File Type / Language Bar Chart -->
+                <div class="chart-card">
+                    <div class="chart-header">
+                        <h3>📊 Language & File Type Distribution</h3>
+                        <span class="chart-tag">Composition</span>
+                    </div>
+                    <div class="chart-canvas-wrapper">
+                        <canvas id="barChartLanguages"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================= TAB 1: OVERVIEW & METRICS ================= -->
+            <section id="tab-overview" class="tab-pane active">
+                <div class="pane-grid-2">
+                    <div class="pane-card">
+                        <h3>🏗️ Architecture & Component Overview</h3>
+                        <p id="overview-arch-text" class="overview-paragraph">Analyzing architecture...</p>
+                        <div class="tag-row" id="config-markers-tags"></div>
+                    </div>
+
+                    <div class="pane-card">
+                        <h3>🏆 Top Largest Files by Line Count</h3>
+                        <div class="table-container">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>File</th>
+                                        <th>Language</th>
+                                        <th>Lines</th>
+                                        <th>Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="largest-files-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= TAB 2: REPOSITORY & TREE ================= -->
+            <section id="tab-repo" class="tab-pane">
+                <div class="pane-header-actions">
+                    <h2>📁 Repository Directory Tree & File Inventory</h2>
+                    <input type="text" id="file-search-input" placeholder="Search files by path or name..." oninput="filterFileList()" class="search-field">
+                </div>
+                <div class="pane-card repository-map-card gitvizz-layout">
+                    <div class="graph-heading-row">
+                        <div>
+                            <h3>🕸️ Repository Dependency Graph</h3>
+                            <p class="subtitle-text">Interactive map generated from the analyzed repository data. Select nodes to inspect files and dependencies.</p>
+                        </div>
+                        <div class="graph-toolbar">
+                            <input id="repository-map-search" type="search" placeholder="Search files, folders, classes..." oninput="searchRepositoryMap()">
+                            <button class="btn btn-outline-sm" onclick="focusRepositoryRoot()" title="Focus root">Root</button>
+                            <button class="btn btn-outline-sm" onclick="resetRepositoryMap()" title="Fit graph">Fit</button>
+                        </div>
+                    </div>
+                    <div class="repository-graph-tabs">
+                        <button class="repo-graph-tab active" data-graph-mode="dependencies" onclick="switchRepositoryGraph('dependencies', this)">Dependency Graph</button>
+                        <button class="repo-graph-tab" data-graph-mode="symbols" onclick="switchRepositoryGraph('symbols', this)">Class &amp; Function Graph</button>
+                    </div>
+                    <div class="gitvizz-main-layout">
+                        <div class="gitvizz-graph-panel">
+                            <div class="graph-legend gitvizz-legend">
+                                <strong>Graph Legend</strong>
+                                <span><i class="legend-dot folder-dot"></i> Folder</span>
+                                <span><i class="legend-dot file-dot"></i> File</span>
+                                <span><i class="legend-dot module-dot"></i> Module / class</span>
+                                <span><i class="legend-dot function-dot"></i> Function</span>
+                                <span class="legend-line">━ Imports / contains</span>
+                                <span class="legend-line">┄ Calls / inherits</span>
+                            </div>
+                            <div id="repository-dependency-graph" class="repository-dependency-graph">
+                                <div class="graph-empty-state">Repository graph will appear after analysis.</div>
+                            </div>
+                            <div id="repository-map-details" class="graph-details">Select a node to inspect its path and relationships.</div>
+                        </div>
+                        <aside class="gitvizz-tree-panel">
+                            <h3>📁 Repository Structure</h3>
+                            <div id="repository-structure-tree" class="repository-structure-tree">
+                                <div class="graph-empty-state">Repository tree will appear after analysis.</div>
+                            </div>
+                        </aside>
+                    </div>
+                    <div class="gitvizz-insights">
+                        <div class="gitvizz-insights-title">ⓘ Graph Insights</div>
+                        <div class="gitvizz-insights-grid">
+                            <div class="insight-tile"><span class="insight-icon">✣</span><div><small>Nodes</small><strong id="repo-graph-node-count">0</strong></div></div>
+                            <div class="insight-tile"><span class="insight-icon">↗</span><div><small>Edges</small><strong id="repo-graph-edge-count">0</strong></div></div>
+                            <div class="insight-tile"><span class="insight-icon">▱</span><div><small>Components</small><strong id="repo-graph-component-count">0</strong></div></div>
+                            <div class="insight-tile"><span class="insight-icon">⌘</span><div><small>Heavily Connected</small><strong id="repo-graph-connected">—</strong></div></div>
+                            <div class="insight-tile"><span class="insight-icon">◎</span><div><small>Most Dependent</small><strong id="repo-graph-dependent">—</strong></div></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="repo-tree-layout">
+                    <div class="tree-container">
+                        <h3>File Tree Hierarchy</h3>
+                        <div id="tree-view-root" class="tree-root"></div>
+                    </div>
+                    <div class="file-table-pane">
+                        <h3>All Cataloged Files (<span id="file-catalog-count">0</span>)</h3>
+                        <div class="table-scroll-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>File Path</th>
+                                        <th>Type</th>
+                                        <th>Size</th>
+                                        <th>Lines</th>
+                                        <th>Inspect</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="all-files-tbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= TAB 3: CODE UNDERSTANDING ================= -->
+            <section id="tab-understanding" class="tab-pane">
+                <div class="pane-header-actions">
+                    <h2>🧠 Code Understanding & AST Symbol Catalog</h2>
+                    <div class="filter-group">
+                        <button class="filter-pill active" onclick="filterAST('all', this)">All</button>
+                        <button class="filter-pill" onclick="filterAST('classes', this)">Classes</button>
+                        <button class="filter-pill" onclick="filterAST('functions', this)">Functions</button>
+                    </div>
+                </div>
+
+                <div class="pane-card code-graph-card">
+                    <div class="graph-heading-row">
+                        <div>
+                            <h3>🕸️ Interactive Code Relationship Graph</h3>
+                            <p class="subtitle-text">Explore classes, methods, functions, imports, inheritance and detectable function calls.</p>
+                        </div>
+                        <div class="graph-toolbar">
+                            <select id="code-graph-mode" aria-label="Graph view" onchange="updateCodeGraph()">
+                                <option value="all">All relationships</option>
+                                <option value="symbols">Classes & functions</option>
+                                <option value="calls">Function calls</option>
+                                <option value="modules">File dependencies</option>
+                            </select>
+                            <input id="code-graph-search" type="search" placeholder="Find class or function..." oninput="searchCodeGraph()">
+                            <button class="btn btn-outline-sm" onclick="resetCodeGraph()">Reset view</button>
+                        </div>
+                    </div>
+                    <div class="graph-legend">
+                        <span><i class="legend-dot class-dot"></i> Class</span>
+                        <span><i class="legend-dot method-dot"></i> Method</span>
+                        <span><i class="legend-dot function-dot"></i> Function</span>
+                        <span><i class="legend-dot file-dot"></i> File</span>
+                    </div>
+                    <div id="code-relationship-graph" role="img" aria-label="Interactive graph of repository classes, functions and dependencies">
+                        <div class="graph-empty-state">Graph will appear after repository analysis.</div>
+                    </div>
+                    <div id="code-graph-details" class="graph-details">Select a node to inspect its source file and line number.</div>
+                    <p class="subtitle-text">Search highlights and focuses a matching node. Click a node to open its source file in Code Viewer. Edges represent statically detected relationships; runtime/dynamic calls may not be visible.</p>
+                </div>
+
+                <div class="pane-grid-2">
+                    <!-- File Summaries Column -->
+                    <div class="pane-card">
+                        <h3>Module & File Summaries</h3>
+                        <div id="file-summaries-list" class="stacked-list"></div>
+                    </div>
+
+                    <!-- Classes & Functions Column -->
+                    <div class="pane-card">
+                        <h3>Extracted Symbols & Explanations</h3>
+                        <div id="ast-symbols-list" class="stacked-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= REPOSITORY CHAT ================= -->
+            <section id="tab-chat" class="tab-pane">
+                <div class="pane-header-actions"><h2>💬 Chat with Repository</h2></div>
+                <div class="pane-card">
+                    <p class="subtitle-text">Ask questions about files, classes, functions and modules. Answers are grounded in local static-analysis evidence; no external LLM is called.</p>
+                    <div class="context-controls"><input id="repo-chat-question" type="text" placeholder="e.g. Where is authentication handled?" onkeydown="if(event.key==='Enter') askRepository()"><button class="btn btn-primary-sm" onclick="askRepository()">Ask repository</button></div>
+                    <div id="repo-chat-answer" class="tool-output">Your repository answers will appear here.</div>
+                    <div id="repo-chat-evidence" class="stacked-list"></div>
+                </div>
+            </section>
+
+            <!-- ================= CODE VIEWER ================= -->
+            <section id="tab-code" class="tab-pane">
+                <div class="pane-header-actions"><h2>🧾 Code Viewer & Intelligent Search</h2></div>
+                <div class="pane-card">
+                    <div class="context-controls"><input id="code-search-query" type="search" placeholder="Search code text, class, function or keyword" onkeydown="if(event.key==='Enter') searchRepositoryCode()"><button class="btn btn-primary-sm" onclick="searchRepositoryCode()">Search code</button></div>
+                    <div id="code-search-results" class="stacked-list"></div>
+                    <div class="code-viewer-head"><strong id="code-viewer-path">Select a repository file</strong><span id="code-viewer-status" class="tech-tag">Read only</span></div>
+                    <pre id="repository-code-viewer" class="repository-code-viewer">Choose a file from Repository & Tree or a search result.</pre>
+                </div>
+            </section>
+
+            <!-- ================= LLM CONTEXT BUILDER ================= -->
+            <section id="tab-context" class="tab-pane">
+                <div class="pane-header-actions"><h2>🧩 LLM Context Builder</h2></div>
+                <div class="pane-card">
+                    <p class="subtitle-text">Select a question and build a size-limited, source-backed context bundle to paste into an LLM of your choice.</p>
+                    <input id="context-question" type="text" placeholder="What should the model understand or solve?">
+                    <div class="context-controls"><label>Context budget (characters) <input id="context-budget" type="number" min="2000" max="100000" value="24000"></label><button class="btn btn-primary-sm" onclick="buildRepositoryContext()">Build context</button><button class="btn btn-outline-sm" onclick="copyRepositoryContext()">Copy context</button><button class="btn btn-outline-sm" onclick="downloadRepositoryContext()">Download .md</button></div>
+                    <div id="context-summary" class="tool-output">No context generated yet.</div>
+                    <textarea id="context-output" class="context-output" rows="18" placeholder="Generated repository context appears here..."></textarea>
+                </div>
+            </section>
+
+            <!-- ================= TAB 4: BUG DETECTION ================= -->
+            <section id="tab-bugs" class="tab-pane">
+                <div class="pane-header-actions">
+                    <div>
+                        <h2>🐛 Static Bug & Security Vulnerability Audit</h2>
+                        <p class="subtitle-text">Deterministic rule-based checks: syntax errors, SQL injection, hardcoded secrets, mutable defaults, and unsafe DOM.</p>
+                    </div>
+                    <div class="filter-group">
+                        <button class="filter-pill active" onclick="filterBugs('ALL', this)">All (<span id="filter-all-cnt">0</span>)</button>
+                        <button class="filter-pill red" onclick="filterBugs('CRITICAL', this)">Critical (<span id="filter-crit-cnt">0</span>)</button>
+                        <button class="filter-pill orange" onclick="filterBugs('HIGH', this)">High (<span id="filter-high-cnt">0</span>)</button>
+                        <button class="filter-pill amber" onclick="filterBugs('MEDIUM', this)">Medium (<span id="filter-med-cnt">0</span>)</button>
+                        <button class="filter-pill blue" onclick="filterBugs('LOW', this)">Low (<span id="filter-low-cnt">0</span>)</button>
+                    </div>
+                </div>
+
+                <div id="bugs-list-container" class="cards-list"></div>
+            </section>
+
+            <!-- ================= TAB 5: CODE REVIEW & SMELLS ================= -->
+            <section id="tab-review" class="tab-pane">
+                <div class="pane-header-actions">
+                    <h2>🔍 Automated Code Review & Maintainability Audit</h2>
+                </div>
+
+                <div class="pane-grid-2">
+                    <div class="pane-card">
+                        <h3>⚡ High Cyclomatic Complexity Hotspots</h3>
+                        <p class="subtitle-text">Functions with complexity &gt; 10 requiring conditional branching refactoring.</p>
+                        <div id="complex-functions-list" class="stacked-list"></div>
+                    </div>
+
+                    <div class="pane-card">
+                        <h3>👥 Code Duplication Detection</h3>
+                        <p class="subtitle-text">Identical code sequences repeated across files.</p>
+                        <div id="duplicate-blocks-list" class="stacked-list"></div>
+                    </div>
+                </div>
+
+                <div class="pane-card mt-20">
+                    <h3>💡 Best Practice & Clean Code Suggestions</h3>
+                    <div id="review-suggestions-list" class="cards-list"></div>
+                </div>
+            </section>
+
+            <!-- ================= TAB 6: GENERATED DOCS ================= -->
+            <section id="tab-docs" class="tab-pane">
+                <div class="pane-header-actions">
+                    <h2>📖 Generated Repository Documentation & README</h2>
+                    <div class="btn-group">
+                        <button class="btn btn-outline-sm" onclick="copyReadmeText()">📋 Copy Markdown</button>
+                        <button class="btn btn-primary-sm" onclick="exportMarkdownDoc()">⬇️ Download README.md</button>
+                    </div>
+                </div>
+
+                <div class="doc-viewer-card">
+                    <pre id="readme-preview-content" class="doc-pre"></pre>
+                </div>
+            </section>
+
+            <!-- ================= TAB 7: CODE IMPROVEMENTS ================= -->
+            <section id="tab-improvements" class="tab-pane">
+                <div class="pane-header-actions">
+                    <h2>⚡ Concrete Code Improvements & Modernization Plans</h2>
+                    <p class="subtitle-text">Actionable Before vs After refactoring optimizations for performance, memory, and code style.</p>
+                </div>
+
+                <div id="improvements-list-container" class="cards-list"></div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- CODE INSPECTOR MODAL / SLIDEOUT -->
+    <div id="code-modal" class="modal-overlay hidden">
+        <div class="modal-container">
+            <div class="modal-header">
+                <div class="modal-title-box">
+                    <span class="file-icon">📄</span>
+                    <span id="modal-filename">filename.py</span>
+                    <span id="modal-filepath" class="modal-path">path/to/file.py</span>
+                </div>
+                <button class="modal-close" onclick="closeCodeModal()">✕</button>
+            </div>
+            <div class="modal-body">
+                <div id="modal-code-lines" class="code-viewer-wrap"></div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/script.js"></script>
+</body>
+</html>

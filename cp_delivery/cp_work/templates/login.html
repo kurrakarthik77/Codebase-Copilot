@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Log in · Codebase Copilot</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body class="auth-page">
+    <main class="auth-layout">
+        <a class="auth-brand" href="/"><span class="logo-icon">⚡</span> CODEBASE <strong>COPILOT</strong></a>
+        <section class="auth-card">
+            <div class="auth-eyebrow">WELCOME BACK</div>
+            <h1>Log in to your workspace</h1>
+            <p class="auth-subtitle">Continue exploring your repositories and analysis history.</p>
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                    <div class="flash-message {{ category }}" role="status">{{ message }}</div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+            {% if error %}<div class="form-error" role="alert">{{ error }}</div>{% endif %}
+            <form method="post" class="auth-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="next" value="{{ next_url }}">
+                <label for="identifier">Email or username</label>
+                <input id="identifier" name="identifier" type="text" value="{{ identifier }}" autocomplete="username" required maxlength="254">
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128">
+                <label class="remember-option"><input type="checkbox" name="remember_me"> <span>Remember me</span></label>
+                <button class="btn btn-primary auth-submit" type="submit">Log in</button>
+            </form>
+            <p class="auth-switch">New to Codebase Copilot? <a href="{{ url_for('signup') }}">Create an account</a></p>
+            <a class="auth-home-link" href="/">← Back to home</a>
+        </section>
+        <p class="auth-footnote">Private analysis history, protected by your account.</p>
+    </main>
+</body>
+</html>

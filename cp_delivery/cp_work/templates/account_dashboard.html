@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Your dashboard · Codebase Copilot</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body class="account-page">
+    <header class="account-header">
+        <a class="auth-brand" href="/"><span class="logo-icon">⚡</span> CODEBASE <strong>COPILOT</strong></a>
+        <nav class="account-nav">
+            <a class="btn btn-outline-sm" href="/">Analyze a repository</a>
+            <form action="{{ url_for('logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-outline-sm" type="submit">Log out</button>
+            </form>
+        </nav>
+    </header>
+    <main class="account-main">
+        <section class="account-welcome">
+            <div>
+                <div class="auth-eyebrow">YOUR WORKSPACE</div>
+                <h1>Welcome back, {{ current_user["full_name"] }}</h1>
+                <p>Pick up your repository analysis or start a new one.</p>
+            </div>
+            <a href="/" class="btn btn-primary">Analyze repository <span aria-hidden="true">→</span></a>
+        </section>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                <div class="flash-message {{ category }}" role="status">{{ message }}</div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+        <section class="history-section">
+            <div class="history-heading">
+                <div><h2>Recently analyzed</h2><p>Your private repository history</p></div>
+                <span class="history-count">{{ history|length }} saved</span>
+            </div>
+            {% if history %}
+            <div class="history-grid">
+                {% for item in history %}
+                <article class="history-card">
+                    <div class="history-card-top">
+                        <div class="history-repo-icon">⌘</div>
+                        <span class="history-date">{{ item.analyzed_at }}</span>
+                    </div>
+                    <h3>{{ item.repo_name }}</h3>
+                    {% if item.repo_url %}
+                    <a class="history-url" href="{{ item.repo_url }}" target="_blank" rel="noopener noreferrer">{{ item.repo_url }}</a>
+                    {% else %}
+                    <span class="history-url">Built-in demo repository · local sample</span>
+                    {% endif %}
+                    <div class="history-stats">
+                        <div><strong>{{ "{:,}".format(item.stats.total_files) }}</strong><span>Files</span></div>
+                        <div><strong>{{ "{:,}".format(item.stats.total_folders) }}</strong><span>Folders</span></div>
+                        <div><strong>{{ "{:,}".format(item.stats.total_lines) }}</strong><span>Lines</span></div>
+                    </div>
+                    {% if item.stats.primary_language or item.stats.stars is not none %}
+                    <div class="history-meta">
+                        {% if item.stats.primary_language %}<span>{{ item.stats.primary_language }}</span>{% endif %}
+                        {% if item.stats.stars is not none %}<span>★ {{ "{:,}".format(item.stats.stars) }}</span>{% endif %}
+                        {% if item.stats.forks is not none %}<span>⑂ {{ "{:,}".format(item.stats.forks) }}</span>{% endif %}
+                    </div>
+                    {% endif %}
+                    <div class="history-actions">
+                        <a class="btn btn-primary-sm" href="{{ url_for('open_history', history_id=item.id) }}">
+                            {% if item.available %}Open analysis{% elif item.repo_url %}Re-analyze repository{% else %}Run demo again{% endif %}
+                        </a>
+                        <form action="{{ url_for('delete_history', history_id=item.id) }}" method="post" onsubmit="return confirm('Remove this repository from your history?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="btn btn-outline-sm" type="submit">Remove</button>
+                        </form>
+                    </div>
+                </article>
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="empty-history">
+                <div class="empty-history-icon">⌘</div>
+                <h3>Your analysis history starts here</h3>
+                <p>Analyze a public GitHub repository and it will appear here for next time.</p>
+                <a href="/" class="btn btn-primary-sm">Analyze your first repository</a>
+            </div>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

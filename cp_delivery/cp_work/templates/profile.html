@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>Profile · Codebase Copilot</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="account-page">
+    <header class="account-header">
+        <a class="auth-brand" href="/"><span class="logo-icon">⚡</span> CODEBASE <strong>COPILOT</strong></a>
+        <nav class="account-nav">
+            <a class="btn btn-outline-sm" href="{{ url_for('dashboard') }}">Dashboard</a>
+            <a class="btn btn-outline-sm" href="{{ url_for('repository_history') }}">Repository History</a>
+            <form action="{{ url_for('logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-outline-sm" type="submit">Logout</button>
+            </form>
+        </nav>
+    </header>
+    <main class="account-main profile-main">
+        <section class="account-welcome">
+            <div><div class="auth-eyebrow">ACCOUNT</div><h1>{{ user.full_name }}</h1><p>Manage your profile and account security.</p></div>
+        </section>
+        {% if errors %}<div class="form-error" role="alert"><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+        {% if success %}<div class="flash-message success" role="status">{{ success }}</div>{% endif %}
+        <div class="profile-grid">
+            <section class="profile-card">
+                <h2>Profile information</h2>
+                <form method="post" class="auth-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="profile">
+                    <label for="full_name">Full name</label><input id="full_name" name="full_name" value="{{ user.full_name }}" required maxlength="120">
+                    <label for="username">Username</label><input id="username" name="username" value="{{ user.username }}" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+">
+                    <label for="email">Email address</label><input id="email" name="email" type="email" value="{{ user.email }}" required maxlength="254">
+                    <button class="btn btn-primary auth-submit" type="submit">Save profile</button>
+                </form>
+            </section>
+            <section class="profile-card">
+                <h2>Account details</h2>
+                <div class="repository-info-grid profile-details">
+                    <div class="repository-info-item"><span>Account created</span><strong>{{ user.created_at[:10] }}</strong></div>
+                    <div class="repository-info-item"><span>Repositories analyzed</span><strong>{{ total_count }}</strong></div>
+                </div>
+                <h2 class="password-heading">Change password</h2>
+                <form method="post" class="auth-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="password">
+                    <label for="current_password">Current password</label><input id="current_password" name="current_password" type="password" required>
+                    <label for="new_password">New password</label><input id="new_password" name="new_password" type="password" minlength="12" maxlength="128" required>
+                    <label for="confirm_password">Confirm new password</label><input id="confirm_password" name="confirm_password" type="password" minlength="12" maxlength="128" required>
+                    <button class="btn btn-outline-sm auth-submit" type="submit">Change password</button>
+                </form>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

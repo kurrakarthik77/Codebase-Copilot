@@ -95,6 +95,13 @@ def init_db() -> None:
                 ON analysis_history(user_id, analyzed_at DESC);
             """
         )
+        existing_history_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(analysis_history)")
+        }
+        if "result_json" not in existing_history_columns:
+            connection.execute("ALTER TABLE analysis_history ADD COLUMN result_json TEXT")
+        if "repo_dir" not in existing_history_columns:
+            connection.execute("ALTER TABLE analysis_history ADD COLUMN repo_dir TEXT")
 
 
 def csrf_token() -> str:
@@ -152,7 +159,16 @@ def login_required(view):
 
 
 def analysis_is_owned(analysis_id: str) -> bool:
-    return bool(g.user and ANALYSIS_OWNERS.get(analysis_id) == g.user["id"])
+    if not g.user:
+        return False
+    owner_id = ANALYSIS_OWNERS.get(analysis_id)
+    if owner_id == g.user["id"]:
+        return True
+    with db_connection() as connection:
+        return connection.execute(
+            "SELECT 1 FROM analysis_history WHERE analysis_id = ? AND user_id = ?",
+            (analysis_id, g.user["id"]),
+        ).fetchone() is not None
 
 
 def save_analysis_history(analysis_id: str, repo_name: str, repo_url: str, results: Dict[str, Any]) -> None:
@@ -166,16 +182,26 @@ def save_analysis_history(analysis_id: str, repo_name: str, repo_url: str, resul
         "forks": metadata.get("forks"),
         "open_issues": metadata.get("open_issues"),
         "primary_language": metadata.get("primary_language"),
+        "detected_languages": metadata.get("languages"),
+        "default_branch": metadata.get("default_branch"),
+        "description": metadata.get("description"),
+        "owner": metadata.get("owner"),
+        "total_commits": metadata.get("total_commits"),
+        "created_at": metadata.get("created_at"),
+        "updated_at": metadata.get("updated_at"),
+        "analysis_status": "completed",
     }
+    repo_dir = ANALYSIS_DIRS.get(analysis_id)
     with db_connection() as connection:
         connection.execute(
             """
             INSERT INTO analysis_history
-                (user_id, analysis_id, repo_name, repo_url, analyzed_at, stats_json)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (user_id, analysis_id, repo_name, repo_url, analyzed_at, stats_json, result_json, repo_dir)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id, analysis_id) DO UPDATE SET
                 repo_name=excluded.repo_name, repo_url=excluded.repo_url,
-                analyzed_at=excluded.analyzed_at, stats_json=excluded.stats_json
+                analyzed_at=excluded.analyzed_at, stats_json=excluded.stats_json,
+                result_json=excluded.result_json, repo_dir=excluded.repo_dir
             """,
             (
                 g.user["id"],
@@ -184,11 +210,34 @@ def save_analysis_history(analysis_id: str, repo_name: str, repo_url: str, resul
                 repo_url,
                 datetime.now(timezone.utc).isoformat(),
                 json.dumps(stats),
+                json.dumps(results),
+                repo_dir,
             ),
         )
 
 
 init_db()
+
+
+def load_persisted_analysis_cache() -> None:
+    """Restore saved analysis payloads and ownership after a Flask restart."""
+    with db_connection() as connection:
+        rows = connection.execute(
+            "SELECT user_id, analysis_id, result_json, repo_dir FROM analysis_history "
+            "WHERE result_json IS NOT NULL"
+        ).fetchall()
+    for row in rows:
+        try:
+            results = json.loads(row["result_json"])
+            ANALYSIS_OWNERS[row["analysis_id"]] = row["user_id"]
+            ANALYSIS_CACHE[row["analysis_id"]] = results
+            if row["repo_dir"] and os.path.isdir(row["repo_dir"]):
+                ANALYSIS_DIRS[row["analysis_id"]] = row["repo_dir"]
+        except (json.JSONDecodeError, TypeError):
+            continue
+
+
+load_persisted_analysis_cache()
 
 def parse_github_url(url: str) -> Optional[Dict[str, str]]:
     """
@@ -541,6 +590,10 @@ def dashboard():
             """,
             (g.user["id"],),
         ).fetchall()
+        total_count = connection.execute(
+            "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
+            (g.user["id"],),
+        ).fetchone()["count"]
     history = []
     for row in rows:
         item = dict(row)
@@ -548,7 +601,127 @@ def dashboard():
         item["analyzed_at"] = datetime.fromisoformat(item["analyzed_at"]).astimezone().strftime("%b %d, %Y · %I:%M %p")
         item["available"] = ANALYSIS_OWNERS.get(item["analysis_id"]) == g.user["id"]
         history.append(item)
-    return render_template("account_dashboard.html", history=history)
+    return render_template("account_dashboard.html", history=history, total_count=total_count)
+
+
+@app.route("/history")
+@login_required
+def repository_history():
+    """Display a searchable, filterable repository-history page."""
+    search = request.args.get("q", "").strip()
+    language = request.args.get("language", "").strip()
+    sort = request.args.get("sort", "newest")
+    page = max(request.args.get("page", 1, type=int), 1)
+    per_page = 12
+
+    with db_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
+            FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC
+            """,
+            (g.user["id"],),
+        ).fetchall()
+
+    history = []
+    languages = set()
+    for row in rows:
+        item = dict(row)
+        item["stats"] = json.loads(item.pop("stats_json"))
+        primary_language = item["stats"].get("primary_language")
+        if primary_language:
+            languages.add(primary_language)
+        item["_sort_at"] = item["analyzed_at"]
+        item["analyzed_at"] = datetime.fromisoformat(item["analyzed_at"]).astimezone().strftime("%b %d, %Y · %I:%M %p")
+        item["available"] = item["analysis_id"] in ANALYSIS_CACHE
+        history.append(item)
+
+    if search:
+        needle = search.lower()
+        history = [item for item in history if needle in item["repo_name"].lower()]
+    if language:
+        history = [
+            item for item in history
+            if item["stats"].get("primary_language") == language
+        ]
+    history.sort(
+        key=lambda item: item["_sort_at"],
+        reverse=(sort == "newest"),
+    )
+    total = len(history)
+    pages = max((total + per_page - 1) // per_page, 1)
+    page = min(page, pages)
+    offset = (page - 1) * per_page
+    return render_template(
+        "repository_history.html",
+        history=history[offset:offset + per_page],
+        total=total,
+        languages=sorted(languages),
+        search=search,
+        language=language,
+        sort=sort,
+        page=page,
+        pages=pages,
+    )
+
+
+@app.route("/profile", methods=["GET", "POST"])
+@login_required
+def profile():
+    errors = []
+    success = None
+    if request.method == "POST":
+        action = request.form.get("action", "profile")
+        with db_connection() as connection:
+            if action == "password":
+                current_password = request.form.get("current_password", "")
+                new_password = request.form.get("new_password", "")
+                confirm_password = request.form.get("confirm_password", "")
+                user = connection.execute(
+                    "SELECT password_hash FROM users WHERE id = ?", (g.user["id"],)
+                ).fetchone()
+                if not user or not check_password_hash(user["password_hash"], current_password):
+                    errors.append("Your current password is incorrect.")
+                elif len(new_password) < 12 or len(new_password) > 128:
+                    errors.append("New password must be between 12 and 128 characters.")
+                elif new_password != confirm_password:
+                    errors.append("New passwords do not match.")
+                else:
+                    connection.execute(
+                        "UPDATE users SET password_hash = ? WHERE id = ?",
+                        (generate_password_hash(new_password, method="scrypt"), g.user["id"]),
+                    )
+                    success = "Password changed successfully."
+            else:
+                full_name = request.form.get("full_name", "").strip()
+                email = request.form.get("email", "").strip().lower()
+                username = request.form.get("username", "").strip()
+                if not full_name or len(full_name) > 120:
+                    errors.append("Enter a valid full name.")
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 254:
+                    errors.append("Enter a valid email address.")
+                if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", username):
+                    errors.append("Username must be 3–30 characters using letters, numbers, or underscores.")
+                if not errors:
+                    try:
+                        connection.execute(
+                            "UPDATE users SET full_name = ?, email = ?, username = ? WHERE id = ?",
+                            (full_name, email, username, g.user["id"]),
+                        )
+                        success = "Profile updated successfully."
+                    except sqlite3.IntegrityError:
+                        errors.append("That email address or username is already in use.")
+    with db_connection() as connection:
+        user = connection.execute(
+            "SELECT id, full_name, email, username, created_at FROM users WHERE id = ?",
+            (g.user["id"],),
+        ).fetchone()
+        total_count = connection.execute(
+            "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
+            (g.user["id"],),
+        ).fetchone()["count"]
+    g.user = user
+    return render_template("profile.html", user=user, total_count=total_count, errors=errors, success=success)
 
 @app.route("/history/<int:history_id>/open")
 @login_required
@@ -570,10 +743,19 @@ def open_history(history_id: int):
 @login_required
 def delete_history(history_id: int):
     with db_connection() as connection:
+        row = connection.execute(
+            "SELECT analysis_id FROM analysis_history WHERE id = ? AND user_id = ?",
+            (history_id, g.user["id"]),
+        ).fetchone()
         result = connection.execute(
             "DELETE FROM analysis_history WHERE id = ? AND user_id = ?",
             (history_id, g.user["id"]),
         )
+    if row:
+        analysis_id = row["analysis_id"]
+        ANALYSIS_CACHE.pop(analysis_id, None)
+        ANALYSIS_DIRS.pop(analysis_id, None)
+        ANALYSIS_OWNERS.pop(analysis_id, None)
     if result.rowcount == 0:
         return jsonify({"error": "Saved repository not found."}), 404
     flash("Repository removed from your analysis history.", "success")
@@ -731,25 +913,38 @@ def export_json(analysis_id: str):
 @login_required
 def get_history():
     """Return only the current user's saved analysis history."""
+    search = request.args.get("q", "").strip().lower()
+    language = request.args.get("language", "").strip()
+    sort = request.args.get("sort", "newest")
+    limit = min(request.args.get("limit", 10, type=int), 100)
     with db_connection() as connection:
         rows = connection.execute(
             """
             SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
-            FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC LIMIT 10
+            FROM analysis_history WHERE user_id = ?
             """,
             (g.user["id"],),
         ).fetchall()
-    return jsonify([
-        {
+    items = []
+    for row in rows:
+        stats = json.loads(row["stats_json"])
+        if search and search not in row["repo_name"].lower():
+            continue
+        if language and stats.get("primary_language") != language:
+            continue
+        items.append({
             "id": row["analysis_id"],
             "history_id": row["id"],
             "repo_name": row["repo_name"],
             "repo_url": row["repo_url"],
             "analyzed_at": row["analyzed_at"],
-            "stats": json.loads(row["stats_json"]),
-        }
-        for row in rows
-    ])
+            "stats": stats,
+        })
+    items.sort(
+        key=lambda item: item["analyzed_at"],
+        reverse=(sort != "oldest"),
+    )
+    return jsonify(items[:limit])
 
 @app.route("/download-project", methods=["GET"])
 def download_project_zip():
@@ -917,7 +1112,7 @@ def build_context():
 @app.route("/api/repository-chat", methods=["POST"])
 @login_required
 def repository_chat():
-    """Evidence-grounded local Q&A. No external LLM is called by this endpoint."""
+    """Answer repository questions with OpenAI using verified repository context."""
     data = request.get_json(silent=True) or {}
     analysis_id = data.get("analysis_id", "")
     question = str(data.get("question", "")).strip()
@@ -943,13 +1138,130 @@ def repository_chat():
                 "classes": [c.get("name") for c in f.get("classes",[])],
                 "functions": [fn.get("name") for fn in f.get("functions",[])]}
                for _, f in evidence[:6]]
-    if matches:
-        answer = "I found these relevant parts of the analyzed repository. " + \
-                 "Review the cited files and symbols below. This local assistant uses static analysis and keyword matching; it does not invoke an external LLM."
-    else:
-        answer = "I could not find a strong match in the extracted file summaries or symbol names. Try asking about a file name, class, function, route, or module. This local assistant does not invent repository behavior."
-    return jsonify({"answer": answer, "evidence": matches,
-                    "notice": "Local evidence-based response; no external AI model was called."})
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return jsonify({
+            "error": "OpenAI chat is not configured.",
+            "answer": "Set the OPENAI_API_KEY environment variable on the server, restart Flask, and try again.",
+            "evidence": matches,
+        }), 503
+
+    context_parts = [
+        f"Repository: {repo.get('repo_name', 'Unknown repository')}",
+        f"Question: {question}",
+    ]
+    metadata = repo.get("github_metadata", {})
+    if metadata:
+        context_parts.append(
+            "Repository metadata: " + json.dumps({
+                "owner": metadata.get("owner"),
+                "description": metadata.get("description"),
+                "primary_language": metadata.get("primary_language"),
+                "languages": metadata.get("languages"),
+                "stars": metadata.get("stars"),
+                "forks": metadata.get("forks"),
+                "open_issues": metadata.get("open_issues"),
+                "default_branch": metadata.get("default_branch"),
+            }, ensure_ascii=False)
+        )
+
+    repository_analysis = repo.get("repository_analysis", {})
+    context_parts.append(
+        "Repository analysis: " + json.dumps({
+            "total_files": repository_analysis.get("total_files"),
+            "total_folders": repository_analysis.get("total_folders"),
+            "total_lines": repository_analysis.get("total_lines"),
+            "total_code_lines": repository_analysis.get("total_code_lines"),
+            "languages": repository_analysis.get("languages"),
+        }, ensure_ascii=False)
+    )
+
+    ranked_files = evidence[:8] if evidence else [
+        (0, f) for f in understanding.get("files", [])[:8]
+    ]
+    repo_dir = ANALYSIS_DIRS.get(analysis_id)
+    total_source_chars = 0
+    max_context_chars = int(os.getenv("OPENAI_CONTEXT_CHARS", "50000"))
+    for _, file_info in ranked_files:
+        if total_source_chars >= max_context_chars:
+            break
+        rel_path = file_info.get("path", "")
+        summary = file_info.get("summary", "")
+        classes = [item.get("name") for item in file_info.get("classes", [])]
+        functions = [item.get("name") for item in file_info.get("functions", [])]
+        block = f"\n## File: {rel_path}\nSummary: {summary}\nClasses: {', '.join(filter(None, classes))}\nFunctions: {', '.join(filter(None, functions))}\n"
+        if repo_dir:
+            _, target = _safe_repo_file(analysis_id, rel_path)
+            if target and target.is_file():
+                try:
+                   source = target.read_text(encoding="utf-8", errors="replace")
+                   remaining = max_context_chars - total_source_chars - len(block)
+                   if remaining > 500:
+                       block += "```" + target.suffix.lstrip(".") + "\n"
+                       block += source[:remaining - 40]
+                       block += "\n```\n"
+                except OSError:
+                   pass
+        context_parts.append(block)
+        total_source_chars += len(block)
+
+    system_prompt = (
+        "You are a repository expert. Answer only from the repository context supplied below. "
+        "When discussing code, cite file names and symbols. If context is insufficient, say exactly "
+        "that and ask for a narrower question. Do not invent files, behavior, APIs, or credentials."
+    )
+    messages = [{"role": "system", "content": system_prompt}]
+    history = data.get("history", [])
+    if isinstance(history, list):
+        for item in history[-6:]:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            content = str(item.get("content", "")).strip()
+            if role in {"user", "assistant"} and content:
+                messages.append({"role": role, "content": content[:4000]})
+    messages.append({
+        "role": "user",
+        "content": "\n\n".join(context_parts),
+    })
+
+    api_url = os.getenv("OPENAI_API_URL", "https://api.openai.com/v1/chat/completions")
+    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    try:
+        response = requests.post(
+            api_url,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": model,
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": int(os.getenv("OPENAI_MAX_TOKENS", "1200")),
+            },
+            timeout=int(os.getenv("OPENAI_TIMEOUT_SECONDS", "60")),
+        )
+        if response.status_code == 401:
+            return jsonify({"error": "OpenAI rejected the configured API key."}), 502
+        if response.status_code == 429:
+            return jsonify({"error": "OpenAI rate limit reached. Please try again shortly."}), 429
+        if not response.ok:
+            return jsonify({"error": f"OpenAI request failed (HTTP {response.status_code})."}), 502
+        payload = response.json()
+        answer = payload.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+        if not answer:
+            return jsonify({"error": "OpenAI returned an empty answer."}), 502
+        return jsonify({
+            "answer": answer,
+            "evidence": matches,
+            "notice": f"Answered using OpenAI ({model}) and repository-grounded context.",
+        })
+    except requests.exceptions.Timeout:
+        return jsonify({"error": "OpenAI timed out. Please try again."}), 504
+    except requests.exceptions.RequestException as exc:
+        return jsonify({"error": f"Could not contact OpenAI: {exc}"}), 502
 
 
 if __name__ == "__main__":

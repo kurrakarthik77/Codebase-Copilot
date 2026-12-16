@@ -58,4 +58,4 @@ The GitHub test requires an internet connection. GitHub may also reject requests
 
 ## Scope of prior verification
 
-The analysis agents and graph-data generation were run against the included repository in the previous test pass. A full browser/server run and a live download from GitHub were not completed in the previous environment. Use the steps above to perform those two end-to-end tests on your Windows machine.
+Authentication, CSRF, account separation, profile updates, password changes, repository-history persistence, hamburger navigation, and all six analysis agents are covered by `python -m unittest -v test_app.py`. Use the live steps above to verify external GitHub connectivity and visual behavior in a browser.

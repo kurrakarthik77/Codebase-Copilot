@@ -30,22 +30,12 @@
         </div>
         <div class="dash-nav-right">
             <a href="/dashboard" class="btn btn-outline-sm">My dashboard</a>
+            <a href="{{ url_for('repository_history') }}" class="btn btn-outline-sm">Repository History</a>
+            <a href="{{ url_for('profile') }}" class="btn btn-outline-sm">Profile</a>
             <form action="{{ url_for('logout') }}" method="post">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn btn-outline-sm" type="submit">Log out</button>
             </form>
-            <a href="/download-project" class="btn btn-outline-sm" style="color:#93c5fd; border-color:rgba(59, 130, 246, 0.4);">
-                ⬇️ Download Project (.zip)
-            </a>
-            <a href="/download-bundle" class="btn btn-outline-sm">
-                📦 Single File (.py)
-            </a>
-            <button class="btn btn-outline-sm" onclick="exportMarkdownDoc()">
-                ⬇️ Export README.md
-            </button>
-            <button class="btn btn-outline-sm" onclick="exportJsonReport()">
-                📄 Export JSON Audit
-            </button>
             <a href="/" class="btn btn-primary-sm">
                 🔍 New Analysis
             </a>
@@ -362,8 +352,8 @@
             <section id="tab-chat" class="tab-pane">
                 <div class="pane-header-actions"><h2>💬 Chat with Repository</h2></div>
                 <div class="pane-card">
-                    <p class="subtitle-text">Ask questions about files, classes, functions and modules. Answers are grounded in local static-analysis evidence; no external LLM is called.</p>
-                    <div class="context-controls"><input id="repo-chat-question" type="text" placeholder="e.g. Where is authentication handled?" onkeydown="if(event.key==='Enter') askRepository()"><button class="btn btn-primary-sm" onclick="askRepository()">Ask repository</button></div>
+                    <p class="subtitle-text">Ask OpenAI questions about repository files, classes, functions and modules. Answers use relevant source code and analysis evidence from this repository.</p>
+                    <div class="context-controls"><input id="repo-chat-question" type="text" placeholder="e.g. Explain how authentication works in this repository" onkeydown="if(event.key==='Enter') askRepository()"><button class="btn btn-primary-sm" onclick="askRepository()">Ask OpenAI</button></div>
                     <div id="repo-chat-answer" class="tool-output">Your repository answers will appear here.</div>
                     <div id="repo-chat-evidence" class="stacked-list"></div>
                 </div>

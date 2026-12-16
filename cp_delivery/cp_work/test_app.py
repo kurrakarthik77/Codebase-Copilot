@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import app as app_module
 from app import (
@@ -257,6 +257,59 @@ class TestCodebaseCopilot(unittest.TestCase):
         self.assertTrue(result["data"]["repository_analysis"]["dependency_graph"]["nodes"])
         self.assertTrue(result["data"]["code_understanding"].get("graph"))
 
+    def test_repository_chat_openai_integration(self):
+        token = self.csrf_token(self.client, "/")
+        analyzed = self.client.post(
+            "/api/analyze-sample", headers={"X-CSRF-Token": token}
+        )
+        analysis_id = analyzed.get_json()["analysis_id"]
+        token = self.csrf_token(self.client, "/dashboard")
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}, clear=False):
+            missing_key = self.client.post(
+                "/api/repository-chat",
+                json={"analysis_id": analysis_id, "question": "How does authentication work?"},
+                headers={"X-CSRF-Token": token},
+            )
+        self.assertEqual(missing_key.status_code, 503)
+        self.assertIn(b"OPENAI_API_KEY", missing_key.data)
+
+        openai_response = Mock()
+        openai_response.status_code = 200
+        openai_response.ok = True
+        openai_response.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "Authentication is implemented in auth.py using the application's existing classes."
+                    }
+                }
+            ]
+        }
+        with patch.dict(
+            os.environ,
+            {"OPENAI_API_KEY": "test-server-key", "OPENAI_MODEL": "gpt-test"},
+            clear=False,
+        ), patch("app.requests.post", return_value=openai_response) as openai_post:
+            answered = self.client.post(
+                "/api/repository-chat",
+                json={
+                    "analysis_id": analysis_id,
+                    "question": "How does authentication work?",
+                    "history": [],
+                },
+                headers={"X-CSRF-Token": token},
+            )
+        self.assertEqual(answered.status_code, 200, answered.get_json())
+        self.assertIn("Authentication", answered.get_json()["answer"])
+        openai_post.assert_called_once()
+        request_payload = openai_post.call_args.kwargs["json"]
+        self.assertEqual(request_payload["model"], "gpt-test")
+        self.assertIn("Repository:", request_payload["messages"][-1]["content"])
+
+        dashboard = self.client.get(f"/dashboard?id={analysis_id}")
+        self.assertIn(b"Ask OpenAI", dashboard.data)
+
     def test_file_content_and_export_apis(self):
         token = self.csrf_token(self.client, "/")
         response = self.client.post(
@@ -291,6 +344,65 @@ class TestCodebaseCopilot(unittest.TestCase):
         )
         self.assertEqual(deleted.status_code, 302)
         self.assertEqual(self.client.get("/api/history").get_json(), [])
+
+    def test_history_profile_and_restart_persistence(self):
+        token = self.csrf_token(self.client, "/")
+        response = self.client.post(
+            "/api/analyze-sample", headers={"X-CSRF-Token": token}
+        )
+        self.assertEqual(response.status_code, 200)
+        analysis_id = response.get_json()["analysis_id"]
+
+        history_page = self.client.get("/history")
+        self.assertEqual(history_page.status_code, 200)
+        self.assertIn(b"My Repository History", history_page.data)
+        self.assertIn(b"demo-user/ecommerce-microservice", history_page.data)
+
+        profile_page = self.client.get("/profile")
+        self.assertEqual(profile_page.status_code, 200)
+        self.assertIn(b"Test User", profile_page.data)
+        self.assertIn(b"Repositories analyzed", profile_page.data)
+
+        password_token = self.csrf_token(self.client, "/profile")
+        changed = self.client.post(
+            "/profile",
+            data={
+                "csrf_token": password_token,
+                "action": "password",
+                "current_password": "a-very-secure-password",
+                "new_password": "a-new-secure-password",
+                "confirm_password": "a-new-secure-password",
+            },
+        )
+        self.assertEqual(changed.status_code, 200)
+        self.assertIn(b"Password changed successfully", changed.data)
+
+        ANALYSIS_CACHE.clear()
+        ANALYSIS_DIRS.clear()
+        ANALYSIS_OWNERS.clear()
+        app_module.load_persisted_analysis_cache()
+        self.assertIn(analysis_id, ANALYSIS_CACHE)
+        self.assertEqual(
+            self.client.get(f"/api/results/{analysis_id}").status_code,
+            200,
+        )
+
+    def test_hamburger_and_logged_out_auth_navigation(self):
+        response = app.test_client().get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'hamburger-button', response.data)
+        self.assertIn(b"Login", response.data)
+        self.assertIn(b"Create Account", response.data)
+        self.assertNotIn(b'Download Zip', response.data)
+        self.assertNotIn(b'Download Project (.zip)', response.data)
+
+    def test_dashboard_header_does_not_include_removed_actions(self):
+        response = self.client.get("/dashboard")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b"Download Project", response.data)
+        self.assertNotIn(b"Single File (.py)", response.data)
+        self.assertNotIn(b"Export README.md", response.data)
+        self.assertNotIn(b"Export JSON Audit", response.data)
 
     def test_project_download_excludes_private_database(self):
         project_dir = Path(self.temp_dir.name) / "project"

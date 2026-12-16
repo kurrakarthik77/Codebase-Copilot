@@ -72,7 +72,9 @@ codebase-copilot/
 │   ├── dashboard.html             # Multi-tab analysis dashboard with charts
 │   ├── login.html                 # Login form
 │   ├── signup.html                # Account registration form
-│   └── account_dashboard.html     # Per-user saved repository history
+│   ├── account_dashboard.html     # Per-user personalized dashboard
+│   ├── repository_history.html    # Searchable and paginated repository history
+│   └── profile.html               # Profile and password management
 ├── static/
 │   ├── css/
 │   │   └── style.css              # Custom modern dark-mode stylesheet
@@ -127,7 +129,7 @@ By default, the server runs on:
 
 ### Account security and data
 - Create an account and log in before analyzing repositories. Accounts and each user's saved repository history are stored in `instance/codebase_copilot.sqlite3` (SQLite); set `DATABASE_PATH` to use another location.
-- Passwords use Werkzeug's scrypt password hash. Analysis results and extracted source files remain in memory; history persists, and older analyses can be run again after an application restart.
+- Passwords use Werkzeug's scrypt password hash. Full analysis payloads are persisted in SQLite and reloaded after a Flask restart; extracted source directories are restored when still available.
 - Set a long, random `SECRET_KEY` in the environment for deployments and keep it stable between restarts. For an HTTPS deployment, also set `COOKIE_SECURE=1` so the session cookie is sent only over HTTPS.
 - GitHub repository information is loaded from the public GitHub API. No GitHub token or API key is required.
 
@@ -137,6 +139,14 @@ $env:SECRET_KEY = "replace-with-a-long-random-secret"
 $env:COOKIE_SECURE = "1" # only when serving over HTTPS
 python app.py
 ```
+
+Optional OpenAI repository chat:
+```powershell
+$env:OPENAI_API_KEY = "sk-your-server-side-api-key"
+$env:OPENAI_MODEL = "gpt-4o-mini" # optional
+python app.py
+```
+The repository chat sends repository metadata, relevant static-analysis summaries, and bounded source snippets to OpenAI. Never add the API key to templates, JavaScript, or a committed `.env` file. If `OPENAI_API_KEY` is absent, the chat returns a server configuration error instead of using fake answers.
 
 ---
 

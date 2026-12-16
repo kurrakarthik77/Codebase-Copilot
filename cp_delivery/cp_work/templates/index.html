@@ -19,22 +19,25 @@
                 <span class="logo-text">CODEBASE <strong>COPILOT</strong></span>
                 <span class="badge-tag">AI Multi-Agent</span>
             </div>
-            <nav class="nav-links">
-                <a href="#features">Agent Capabilities</a>
-                <a href="/download-project" class="btn btn-outline-sm" style="color:#93c5fd; border-color:rgba(59, 130, 246, 0.4);">⬇️ Download Zip</a>
-                <a href="/download-bundle" class="btn btn-outline-sm" title="Single self-extracting Python file">📦 Single File (.py)</a>
-                <button class="btn btn-outline-sm" onclick="runSampleDemo()">Try Demo Repo</button>
-                {% if current_user %}
-                <a href="/dashboard" class="btn btn-outline-sm">My dashboard</a>
-                <form action="{{ url_for('logout') }}" method="post" class="nav-logout-form">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button class="btn btn-outline-sm" type="submit">Log out</button>
-                </form>
-                {% else %}
-                <a href="{{ url_for('login') }}" class="btn btn-outline-sm">Log in</a>
-                <a href="{{ url_for('signup') }}" class="btn btn-primary-sm">Create account</a>
-                {% endif %}
-            </nav>
+            <div class="hamburger-wrap">
+                <button id="hamburger-button" class="hamburger-button" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="hamburger-menu">
+                    <span></span><span></span><span></span>
+                </button>
+                <nav id="hamburger-menu" class="hamburger-menu" aria-label="Main navigation">
+                    {% if current_user %}
+                    <a href="{{ url_for('dashboard') }}"><span>▦</span> Dashboard</a>
+                    <a href="{{ url_for('repository_history') }}"><span>⌛</span> My Repository History</a>
+                    <a href="{{ url_for('profile') }}"><span>◉</span> Profile</a>
+                    <form action="{{ url_for('logout') }}" method="post">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit"><span>↪</span> Logout</button>
+                    </form>
+                    {% else %}
+                    <a href="{{ url_for('login') }}"><span>→</span> Login</a>
+                    <a href="{{ url_for('signup') }}"><span>＋</span> Create Account</a>
+                    {% endif %}
+                </nav>
+            </div>
         </div>
     </header>
 

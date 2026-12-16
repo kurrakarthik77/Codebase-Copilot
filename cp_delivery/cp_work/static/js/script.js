@@ -159,6 +159,30 @@ async function runSampleDemo() {
 // ================= DASHBOARD INITIALIZATION =================
 
 document.addEventListener("DOMContentLoaded", () => {
+    const hamburgerButton = document.getElementById("hamburger-button");
+    const hamburgerMenu = document.getElementById("hamburger-menu");
+    if (hamburgerButton && hamburgerMenu) {
+        const closeMenu = () => {
+            hamburgerButton.classList.remove("open");
+            hamburgerMenu.classList.remove("open");
+            hamburgerButton.setAttribute("aria-expanded", "false");
+        };
+        hamburgerButton.addEventListener("click", (event) => {
+            event.stopPropagation();
+            const isOpen = hamburgerMenu.classList.toggle("open");
+            hamburgerButton.classList.toggle("open", isOpen);
+            hamburgerButton.setAttribute("aria-expanded", String(isOpen));
+        });
+        document.addEventListener("click", (event) => {
+            if (!event.target.closest(".hamburger-wrap")) closeMenu();
+        });
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") closeMenu();
+        });
+        hamburgerMenu.querySelectorAll("a, button").forEach((item) => {
+            item.addEventListener("click", closeMenu);
+        });
+    }
     if (document.body.classList.contains("dashboard-page")) {
         initDashboard();
     }
@@ -1171,16 +1195,33 @@ async function searchRepositoryCode() {
     } catch (e) { out.textContent = e.message; }
 }
 
+let repositoryChatHistory = [];
+
 async function askRepository() {
     const question = document.getElementById('repo-chat-question')?.value.trim();
     const answer = document.getElementById('repo-chat-answer');
     const evidence = document.getElementById('repo-chat-evidence');
+    const button = document.querySelector('#tab-chat button[onclick="askRepository()"]');
     if (!question) return;
-    answer.textContent = 'Searching analyzed repository evidence...'; evidence.innerHTML = '';
+    answer.textContent = 'Asking OpenAI with repository-grounded context...'; evidence.innerHTML = '';
+    if (button) button.disabled = true;
+    repositoryChatHistory.push({ role: 'user', content: question });
     try {
-        const r = await fetch('/api/repository-chat', {method:'POST', headers:csrfHeaders({'Content-Type':'application/json'}), body:JSON.stringify({analysis_id:currentAnalysisId, question})});
-        const data = await r.json(); if (!r.ok) throw new Error(data.error || 'Chat request failed');
-        answer.textContent = data.answer + ' ' + data.notice;
+        const r = await fetch('/api/repository-chat', {method:'POST', headers:csrfHeaders({'Content-Type':'application/json'}), body:JSON.stringify({analysis_id:currentAnalysisId, question, history:repositoryChatHistory.slice(-12,-1)})});
+        const data = await r.json();
+        if (!r.ok) {
+            repositoryChatHistory.pop();
+            throw new Error(data.error || 'Chat request failed');
+        }
+        repositoryChatHistory.push({ role: 'assistant', content: data.answer });
+        answer.textContent = data.answer;
+        if (data.notice) {
+            const notice = document.createElement('small');
+            notice.className = 'chat-provider-notice';
+            notice.textContent = data.notice;
+            answer.appendChild(document.createElement('br'));
+            answer.appendChild(notice);
+        }
         (data.evidence || []).forEach(item => {
             const row = document.createElement('div'); row.className = 'stacked-item';
             const title = document.createElement('strong'); title.textContent = item.file;
@@ -1189,7 +1230,10 @@ async function askRepository() {
             const open = document.createElement('button'); open.className='btn btn-outline-sm'; open.textContent='Open file'; open.onclick=()=>inspectFile(item.file);
             row.append(title,desc,symbols,open); evidence.appendChild(row);
         });
+        const input = document.getElementById('repo-chat-question');
+        if (input) input.value = '';
     } catch(e) { answer.textContent = e.message; }
+    finally { if (button) button.disabled = false; }
 }
 
 let generatedRepositoryContext = '';

@@ -15,6 +15,8 @@
         <a class="auth-brand" href="/"><span class="logo-icon">⚡</span> CODEBASE <strong>COPILOT</strong></a>
         <nav class="account-nav">
             <a class="btn btn-outline-sm" href="/">Analyze a repository</a>
+            <a class="btn btn-outline-sm" href="{{ url_for('repository_history') }}">My Repository History</a>
+            <a class="btn btn-outline-sm" href="{{ url_for('profile') }}">Profile</a>
             <form action="{{ url_for('logout') }}" method="post">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn btn-outline-sm" type="submit">Log out</button>
@@ -40,7 +42,7 @@
         <section class="history-section">
             <div class="history-heading">
                 <div><h2>Recently analyzed</h2><p>Your private repository history</p></div>
-                <span class="history-count">{{ history|length }} saved</span>
+                <span class="history-count">{{ total_count }} saved</span>
             </div>
             {% if history %}
             <div class="history-grid">

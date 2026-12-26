@@ -98,93 +98,93 @@
         <!-- Main Content Area -->
         <main class="dash-main">
 
-            <section class="repository-info-card" aria-labelledby="repository-info-title">
-                <div class="repository-info-heading">
-                    <div><span class="auth-eyebrow">GITHUB REPOSITORY</span><h2 id="repository-info-title">Repository overview</h2></div>
-                    <a id="repository-info-link" class="btn btn-outline-sm hidden" target="_blank" rel="noopener noreferrer">Open on GitHub ↗</a>
-                </div>
-                <div id="repository-info-grid" class="repository-info-grid">
-                    <p class="repository-info-empty">Loading repository information…</p>
-                </div>
-            </section>
-
-            <!-- Top Metric Counters Grid -->
-            <div class="metrics-grid">
-                <div class="metric-card">
-                    <div class="metric-icon blue">📁</div>
-                    <div class="metric-info">
-                        <span class="metric-value" id="stat-files">0</span>
-                        <span class="metric-title">Total Files</span>
-                    </div>
-                    <span class="metric-sub" id="stat-folders">0 Folders</span>
-                </div>
-
-                <div class="metric-card">
-                    <div class="metric-icon green">📝</div>
-                    <div class="metric-info">
-                        <span class="metric-value" id="stat-loc">0</span>
-                        <span class="metric-title">Lines of Code</span>
-                    </div>
-                    <span class="metric-sub" id="stat-sloc">0 Code Lines</span>
-                </div>
-
-                <div class="metric-card">
-                    <div class="metric-icon red">🐛</div>
-                    <div class="metric-info">
-                        <span class="metric-value" id="stat-issues">0</span>
-                        <span class="metric-title">Issues Found</span>
-                    </div>
-                    <span class="metric-sub" id="stat-critical-count">0 Critical</span>
-                </div>
-
-                <div class="metric-card">
-                    <div class="metric-icon purple">🧩</div>
-                    <div class="metric-info">
-                        <span class="metric-value" id="stat-functions">0</span>
-                        <span class="metric-title">Functions & Classes</span>
-                    </div>
-                    <span class="metric-sub" id="stat-doc-coverage">0% Documented</span>
-                </div>
-            </div>
-
-            <!-- 3 CHARTS SECTION -->
-            <div class="charts-row">
-                <!-- Chart 1: Connected Line Graph (LOC by File) -->
-                <div class="chart-card">
-                    <div class="chart-header">
-                        <h3>📈 Connected Line Graph: Code Volume by Top Files</h3>
-                        <span class="chart-tag">Distribution</span>
-                    </div>
-                    <div class="chart-canvas-wrapper">
-                        <canvas id="lineChartLOC"></canvas>
-                    </div>
-                </div>
-
-                <!-- Chart 2: Bug Severity Pie/Doughnut Chart -->
-                <div class="chart-card">
-                    <div class="chart-header">
-                        <h3>🎯 Bug Severity Breakdown</h3>
-                        <span class="chart-tag">Security & Bugs</span>
-                    </div>
-                    <div class="chart-canvas-wrapper">
-                        <canvas id="pieChartBugs"></canvas>
-                    </div>
-                </div>
-
-                <!-- Chart 3: File Type / Language Bar Chart -->
-                <div class="chart-card">
-                    <div class="chart-header">
-                        <h3>📊 Language & File Type Distribution</h3>
-                        <span class="chart-tag">Composition</span>
-                    </div>
-                    <div class="chart-canvas-wrapper">
-                        <canvas id="barChartLanguages"></canvas>
-                    </div>
-                </div>
-            </div>
-
             <!-- ================= TAB 1: OVERVIEW & METRICS ================= -->
             <section id="tab-overview" class="tab-pane active">
+                <section class="repository-info-card" aria-labelledby="repository-info-title">
+                    <div class="repository-info-heading">
+                        <div><span class="auth-eyebrow">GITHUB REPOSITORY</span><h2 id="repository-info-title">Repository overview</h2></div>
+                        <a id="repository-info-link" class="btn btn-outline-sm hidden" target="_blank" rel="noopener noreferrer">Open on GitHub ↗</a>
+                    </div>
+                    <div id="repository-info-grid" class="repository-info-grid">
+                        <p class="repository-info-empty">Loading repository information…</p>
+                    </div>
+                </section>
+
+                <!-- Top Metric Counters Grid -->
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-icon blue">📁</div>
+                        <div class="metric-info">
+                            <span class="metric-value" id="stat-files">0</span>
+                            <span class="metric-title">Total Files</span>
+                        </div>
+                        <span class="metric-sub" id="stat-folders">0 Folders</span>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-icon green">📝</div>
+                        <div class="metric-info">
+                            <span class="metric-value" id="stat-loc">0</span>
+                            <span class="metric-title">Lines of Code</span>
+                        </div>
+                        <span class="metric-sub" id="stat-sloc">0 Code Lines</span>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-icon red">🐛</div>
+                        <div class="metric-info">
+                            <span class="metric-value" id="stat-issues">0</span>
+                            <span class="metric-title">Issues Found</span>
+                        </div>
+                        <span class="metric-sub" id="stat-critical-count">0 Critical</span>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-icon purple">🧩</div>
+                        <div class="metric-info">
+                            <span class="metric-value" id="stat-functions">0</span>
+                            <span class="metric-title">Functions & Classes</span>
+                        </div>
+                        <span class="metric-sub" id="stat-doc-coverage">0% Documented</span>
+                    </div>
+                </div>
+
+                <!-- 3 CHARTS SECTION -->
+                <div class="charts-row">
+                    <!-- Chart 1: Connected Line Graph (LOC by File) -->
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <h3>📈 Connected Line Graph: Code Volume by Top Files</h3>
+                            <span class="chart-tag">Distribution</span>
+                        </div>
+                        <div class="chart-canvas-wrapper">
+                            <canvas id="lineChartLOC"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Chart 2: Bug Severity Pie/Doughnut Chart -->
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <h3>🎯 Bug Severity Breakdown</h3>
+                            <span class="chart-tag">Security & Bugs</span>
+                        </div>
+                        <div class="chart-canvas-wrapper">
+                            <canvas id="pieChartBugs"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Chart 3: File Type / Language Bar Chart -->
+                    <div class="chart-card">
+                        <div class="chart-header">
+                            <h3>📊 Language & File Type Distribution</h3>
+                            <span class="chart-tag">Composition</span>
+                        </div>
+                        <div class="chart-canvas-wrapper">
+                            <canvas id="barChartLanguages"></canvas>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="pane-grid-2">
                     <div class="pane-card">
                         <h3>🏗️ Architecture & Component Overview</h3>

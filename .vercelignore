@@ -1,0 +1,13 @@
+instance/
+__pycache__/
+*.pyc
+*.pyo
+*.sqlite
+*.sqlite3
+*.db
+.venv/
+venv/
+run.bat
+run.ps1
+test_app.py
+RUN_AND_TEST.md

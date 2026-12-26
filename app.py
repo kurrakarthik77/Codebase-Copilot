@@ -25,19 +25,36 @@ from agents.bug_detection_agent import BugDetectionAgent
 from agents.code_review_agent import CodeReviewAgent
 from agents.documentation_agent import DocumentationAgent
 from agents.improvement_agent import ImprovementAgent
+import supabase_store
 
 app = Flask(__name__)
 
 # In-memory storage for analysis results and file directories
 ANALYSIS_CACHE: Dict[str, Dict[str, Any]] = {}
 ANALYSIS_DIRS: Dict[str, str] = {}
-ANALYSIS_OWNERS: Dict[str, int] = {}
+ANALYSIS_OWNERS: Dict[str, Any] = {}
 
 MAX_ZIP_SIZE_BYTES = int(os.getenv("MAX_REPO_ZIP_MB", "250")) * 1024 * 1024  # configurable; default 250 MB
 MAX_FILES_EXTRACTED = int(os.getenv("MAX_FILES_EXTRACTED", "2000"))
 
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_REPO_DIR = BASE_DIR / "sample_repo"
+
+
+def _load_local_env() -> None:
+    """Load key=value pairs from .env when running locally."""
+    env_file = BASE_DIR / ".env"
+    if not env_file.is_file():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_local_env()
 app.config.update(
     SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
     DATABASE=os.getenv("DATABASE_PATH") or str(BASE_DIR / "instance" / "codebase_copilot.sqlite3"),
@@ -70,6 +87,8 @@ def db_connection():
 
 def init_db() -> None:
     """Create account and private analysis-history tables if needed."""
+    if supabase_store.is_configured():
+        return
     with db_connection() as connection:
         connection.executescript(
             """
@@ -123,6 +142,21 @@ def load_logged_in_user():
     user_id = session.get("user_id")
     g.user = None
     if user_id is not None:
+        if supabase_store.is_configured():
+            if not session.get("sb_access_token"):
+                session.clear()
+                return
+            cached_user = session.get("sb_user")
+            if isinstance(cached_user, dict) and cached_user.get("id") == user_id:
+                g.user = cached_user
+                return
+            profile = supabase_store.get_profile(str(user_id), session)
+            if profile:
+                session["sb_user"] = profile
+                g.user = profile
+            else:
+                session.clear()
+            return
         with db_connection() as connection:
             g.user = connection.execute(
                 "SELECT id, full_name, email, username FROM users WHERE id = ?",
@@ -164,6 +198,17 @@ def analysis_is_owned(analysis_id: str) -> bool:
     owner_id = ANALYSIS_OWNERS.get(analysis_id)
     if owner_id == g.user["id"]:
         return True
+    if supabase_store.is_configured():
+        row = supabase_store.get_analysis_by_analysis_id(str(g.user["id"]), analysis_id, session)
+        if not row:
+            return False
+        ANALYSIS_OWNERS[analysis_id] = g.user["id"]
+        if analysis_id not in ANALYSIS_CACHE and row.get("result_json"):
+            try:
+                ANALYSIS_CACHE[analysis_id] = json.loads(row["result_json"])
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return True
     with db_connection() as connection:
         return connection.execute(
             "SELECT 1 FROM analysis_history WHERE analysis_id = ? AND user_id = ?",
@@ -192,6 +237,22 @@ def save_analysis_history(analysis_id: str, repo_name: str, repo_url: str, resul
         "analysis_status": "completed",
     }
     repo_dir = ANALYSIS_DIRS.get(analysis_id)
+    analyzed_at = datetime.now(timezone.utc).isoformat()
+    stats_json = json.dumps(stats)
+    result_json = json.dumps(results)
+    if supabase_store.is_configured():
+        supabase_store.save_analysis_history(
+            str(g.user["id"]),
+            analysis_id,
+            repo_name,
+            repo_url,
+            analyzed_at,
+            stats_json,
+            result_json,
+            repo_dir,
+            session,
+        )
+        return
     with db_connection() as connection:
         connection.execute(
             """
@@ -208,9 +269,9 @@ def save_analysis_history(analysis_id: str, repo_name: str, repo_url: str, resul
                 analysis_id,
                 repo_name,
                 repo_url,
-                datetime.now(timezone.utc).isoformat(),
-                json.dumps(stats),
-                json.dumps(results),
+                analyzed_at,
+                stats_json,
+                result_json,
                 repo_dir,
             ),
         )
@@ -221,6 +282,8 @@ init_db()
 
 def load_persisted_analysis_cache() -> None:
     """Restore saved analysis payloads and ownership after a Flask restart."""
+    if supabase_store.is_configured():
+        return
     with db_connection() as connection:
         rows = connection.execute(
             "SELECT user_id, analysis_id, result_json, repo_dir FROM analysis_history "
@@ -504,38 +567,61 @@ def signup():
             errors.append("Passwords do not match.")
 
         if not errors:
-            password_hash = generate_password_hash(password, method="scrypt")
-            try:
-                with db_connection() as connection:
-                    connection.execute(
-                        """
-                        INSERT INTO users (full_name, email, username, password_hash, created_at)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (
-                            values["full_name"],
-                            values["email"],
-                            values["username"],
-                            password_hash,
-                            datetime.now(timezone.utc).isoformat(),
-                        ),
-                    )
-                flash("Your account is ready. Please log in.", "success")
-                return redirect(url_for("login"))
-            except sqlite3.IntegrityError:
-                with db_connection() as connection:
-                    email_exists = connection.execute(
-                        "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE",
-                        (values["email"],),
-                    ).fetchone()
-                    username_exists = connection.execute(
-                        "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE",
-                        (values["username"],),
-                    ).fetchone()
-                if email_exists:
-                    errors.append("An account with this email address already exists.")
-                if username_exists:
+            if supabase_store.is_configured():
+                if supabase_store.resolve_login_email(values["username"]):
                     errors.append("This username is already taken.")
+                else:
+                    result = supabase_store.signup_user(
+                        values["full_name"],
+                        values["email"],
+                        values["username"],
+                        password,
+                    )
+                    if result.get("ok"):
+                        if result.get("access_token"):
+                            flash("Your account is ready. Please log in.", "success")
+                        else:
+                            flash("Account created! Please check your email to confirm, then log in.", "success")
+                        return redirect(url_for("login"))
+                    code = (result.get("code") or "").lower()
+                    err_msg = result.get("error") or "Could not create account."
+                    if "already" in err_msg.lower() or "exists" in code:
+                        errors.append("An account with this email address already exists.")
+                    else:
+                        errors.append(err_msg)
+            else:
+                password_hash = generate_password_hash(password, method="scrypt")
+                try:
+                    with db_connection() as connection:
+                        connection.execute(
+                            """
+                            INSERT INTO users (full_name, email, username, password_hash, created_at)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (
+                                values["full_name"],
+                                values["email"],
+                                values["username"],
+                                password_hash,
+                                datetime.now(timezone.utc).isoformat(),
+                            ),
+                        )
+                    flash("Your account is ready. Please log in.", "success")
+                    return redirect(url_for("login"))
+                except sqlite3.IntegrityError:
+                    with db_connection() as connection:
+                        email_exists = connection.execute(
+                            "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE",
+                            (values["email"],),
+                        ).fetchone()
+                        username_exists = connection.execute(
+                            "SELECT 1 FROM users WHERE username = ? COLLATE NOCASE",
+                            (values["username"],),
+                        ).fetchone()
+                    if email_exists:
+                        errors.append("An account with this email address already exists.")
+                    if username_exists:
+                        errors.append("This username is already taken.")
     return render_template("signup.html", errors=errors, values=values)
 
 @app.route("/login", methods=["GET", "POST"])
@@ -549,21 +635,52 @@ def login():
         identifier = request.form.get("identifier", "").strip()
         password = request.form.get("password", "")
         next_url = request.form.get("next", "")
-        with db_connection() as connection:
-            user = connection.execute(
-                "SELECT * FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE",
-                (identifier, identifier),
-            ).fetchone()
-        if user and check_password_hash(user["password_hash"], password):
-            session.clear()
-            session["user_id"] = user["id"]
-            csrf_token()
-            if request.form.get("remember_me") == "on":
-                session.permanent = True
-            if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
-                return redirect(next_url)
-            return redirect(url_for("dashboard"))
-        error = "Email/username or password is incorrect."
+        if supabase_store.is_configured():
+            email = identifier.lower() if "@" in identifier else supabase_store.resolve_login_email(identifier)
+            auth_res = supabase_store.login_with_password(email, password) if email else {"ok": False, "code": ""}
+            if auth_res.get("ok"):
+                auth_user = auth_res.get("user") or {}
+                user_id = auth_user.get("id")
+                session.clear()
+                session["user_id"] = user_id
+                session["sb_access_token"] = auth_res.get("access_token")
+                session["sb_refresh_token"] = auth_res.get("refresh_token")
+                profile = supabase_store.get_profile(str(user_id), session) if user_id else None
+                if not profile:
+                    meta = auth_user.get("user_metadata") or {}
+                    profile = {
+                        "id": user_id,
+                        "full_name": meta.get("full_name", ""),
+                        "email": auth_user.get("email", email),
+                        "username": meta.get("username", (email or "").split("@")[0]),
+                    }
+                session["sb_user"] = profile
+                csrf_token()
+                if request.form.get("remember_me") == "on":
+                    session.permanent = True
+                if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
+                    return redirect(next_url)
+                return redirect(url_for("dashboard"))
+            if (auth_res.get("code") or "").lower() == "email_not_confirmed":
+                error = "Please confirm your email address before logging in (check your inbox)."
+            else:
+                error = "Email/username or password is incorrect."
+        else:
+            with db_connection() as connection:
+                user = connection.execute(
+                    "SELECT * FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE",
+                    (identifier, identifier),
+                ).fetchone()
+            if user and check_password_hash(user["password_hash"], password):
+                session.clear()
+                session["user_id"] = user["id"]
+                csrf_token()
+                if request.form.get("remember_me") == "on":
+                    session.permanent = True
+                if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
+                    return redirect(next_url)
+                return redirect(url_for("dashboard"))
+            error = "Email/username or password is incorrect."
     return render_template("login.html", error=error, identifier=identifier, next_url=next_url)
 
 @app.route("/logout", methods=["POST"])
@@ -582,24 +699,28 @@ def dashboard():
         if not analysis_is_owned(analysis_id):
             return redirect(url_for("dashboard"))
         return render_template("dashboard.html")
-    with db_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
-            FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC LIMIT 20
-            """,
-            (g.user["id"],),
-        ).fetchall()
-        total_count = connection.execute(
-            "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
-            (g.user["id"],),
-        ).fetchone()["count"]
+    if supabase_store.is_configured():
+        rows = supabase_store.list_analysis_history(str(g.user["id"]), session, limit=20)
+        total_count = supabase_store.count_analysis_history(str(g.user["id"]), session)
+    else:
+        with db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
+                FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC LIMIT 20
+                """,
+                (g.user["id"],),
+            ).fetchall()
+            total_count = connection.execute(
+                "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
+                (g.user["id"],),
+            ).fetchone()["count"]
     history = []
     for row in rows:
         item = dict(row)
         item["stats"] = json.loads(item.pop("stats_json"))
         item["analyzed_at"] = datetime.fromisoformat(item["analyzed_at"]).astimezone().strftime("%b %d, %Y · %I:%M %p")
-        item["available"] = ANALYSIS_OWNERS.get(item["analysis_id"]) == g.user["id"]
+        item["available"] = supabase_store.is_configured() or ANALYSIS_OWNERS.get(item["analysis_id"]) == g.user["id"]
         history.append(item)
     return render_template("account_dashboard.html", history=history, total_count=total_count)
 
@@ -614,14 +735,17 @@ def repository_history():
     page = max(request.args.get("page", 1, type=int), 1)
     per_page = 12
 
-    with db_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
-            FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC
-            """,
-            (g.user["id"],),
-        ).fetchall()
+    if supabase_store.is_configured():
+        rows = supabase_store.list_analysis_history(str(g.user["id"]), session)
+    else:
+        with db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
+                FROM analysis_history WHERE user_id = ? ORDER BY analyzed_at DESC
+                """,
+                (g.user["id"],),
+            ).fetchall()
 
     history = []
     languages = set()
@@ -633,7 +757,7 @@ def repository_history():
             languages.add(primary_language)
         item["_sort_at"] = item["analyzed_at"]
         item["analyzed_at"] = datetime.fromisoformat(item["analyzed_at"]).astimezone().strftime("%b %d, %Y · %I:%M %p")
-        item["available"] = item["analysis_id"] in ANALYSIS_CACHE
+        item["available"] = supabase_store.is_configured() or item["analysis_id"] in ANALYSIS_CACHE
         history.append(item)
 
     if search:
@@ -672,26 +796,24 @@ def profile():
     success = None
     if request.method == "POST":
         action = request.form.get("action", "profile")
-        with db_connection() as connection:
+        if supabase_store.is_configured():
             if action == "password":
                 current_password = request.form.get("current_password", "")
                 new_password = request.form.get("new_password", "")
                 confirm_password = request.form.get("confirm_password", "")
-                user = connection.execute(
-                    "SELECT password_hash FROM users WHERE id = ?", (g.user["id"],)
-                ).fetchone()
-                if not user or not check_password_hash(user["password_hash"], current_password):
+                verify = supabase_store.login_with_password(g.user["email"], current_password)
+                if not verify.get("ok"):
                     errors.append("Your current password is incorrect.")
                 elif len(new_password) < 12 or len(new_password) > 128:
                     errors.append("New password must be between 12 and 128 characters.")
                 elif new_password != confirm_password:
                     errors.append("New passwords do not match.")
                 else:
-                    connection.execute(
-                        "UPDATE users SET password_hash = ? WHERE id = ?",
-                        (generate_password_hash(new_password, method="scrypt"), g.user["id"]),
-                    )
-                    success = "Password changed successfully."
+                    ok, err = supabase_store.update_auth_user(session, password=new_password)
+                    if ok:
+                        success = "Password changed successfully."
+                    else:
+                        errors.append(err or "Could not update password.")
             else:
                 full_name = request.form.get("full_name", "").strip()
                 email = request.form.get("email", "").strip().lower()
@@ -703,29 +825,87 @@ def profile():
                 if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", username):
                     errors.append("Username must be 3–30 characters using letters, numbers, or underscores.")
                 if not errors:
-                    try:
-                        connection.execute(
-                            "UPDATE users SET full_name = ?, email = ?, username = ? WHERE id = ?",
-                            (full_name, email, username, g.user["id"]),
-                        )
+                    ok, err = supabase_store.update_profile(str(g.user["id"]), full_name, email, username, session)
+                    if ok:
+                        if email != g.user.get("email"):
+                            supabase_store.update_auth_user(session, email=email)
                         success = "Profile updated successfully."
-                    except sqlite3.IntegrityError:
-                        errors.append("That email address or username is already in use.")
-    with db_connection() as connection:
-        user = connection.execute(
-            "SELECT id, full_name, email, username, created_at FROM users WHERE id = ?",
-            (g.user["id"],),
-        ).fetchone()
-        total_count = connection.execute(
-            "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
-            (g.user["id"],),
-        ).fetchone()["count"]
+                    else:
+                        errors.append(err or "Could not update profile.")
+        else:
+            with db_connection() as connection:
+                if action == "password":
+                    current_password = request.form.get("current_password", "")
+                    new_password = request.form.get("new_password", "")
+                    confirm_password = request.form.get("confirm_password", "")
+                    user = connection.execute(
+                        "SELECT password_hash FROM users WHERE id = ?", (g.user["id"],)
+                    ).fetchone()
+                    if not user or not check_password_hash(user["password_hash"], current_password):
+                        errors.append("Your current password is incorrect.")
+                    elif len(new_password) < 12 or len(new_password) > 128:
+                        errors.append("New password must be between 12 and 128 characters.")
+                    elif new_password != confirm_password:
+                        errors.append("New passwords do not match.")
+                    else:
+                        connection.execute(
+                            "UPDATE users SET password_hash = ? WHERE id = ?",
+                            (generate_password_hash(new_password, method="scrypt"), g.user["id"]),
+                        )
+                        success = "Password changed successfully."
+                else:
+                    full_name = request.form.get("full_name", "").strip()
+                    email = request.form.get("email", "").strip().lower()
+                    username = request.form.get("username", "").strip()
+                    if not full_name or len(full_name) > 120:
+                        errors.append("Enter a valid full name.")
+                    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 254:
+                        errors.append("Enter a valid email address.")
+                    if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", username):
+                        errors.append("Username must be 3–30 characters using letters, numbers, or underscores.")
+                    if not errors:
+                        try:
+                            connection.execute(
+                                "UPDATE users SET full_name = ?, email = ?, username = ? WHERE id = ?",
+                                (full_name, email, username, g.user["id"]),
+                            )
+                            success = "Profile updated successfully."
+                        except sqlite3.IntegrityError:
+                            errors.append("That email address or username is already in use.")
+    if supabase_store.is_configured():
+        user = supabase_store.get_profile(str(g.user["id"]), session) or g.user
+        session["sb_user"] = user
+        total_count = supabase_store.count_analysis_history(str(g.user["id"]), session)
+    else:
+        with db_connection() as connection:
+            user = connection.execute(
+                "SELECT id, full_name, email, username, created_at FROM users WHERE id = ?",
+                (g.user["id"],),
+            ).fetchone()
+            total_count = connection.execute(
+                "SELECT COUNT(*) AS count FROM analysis_history WHERE user_id = ?",
+                (g.user["id"],),
+            ).fetchone()["count"]
     g.user = user
     return render_template("profile.html", user=user, total_count=total_count, errors=errors, success=success)
 
 @app.route("/history/<int:history_id>/open")
 @login_required
 def open_history(history_id: int):
+    if supabase_store.is_configured():
+        row = supabase_store.get_analysis_by_history_id(str(g.user["id"]), history_id, session)
+        if row is None:
+            return redirect(url_for("dashboard"))
+        if row.get("result_json"):
+            try:
+                ANALYSIS_CACHE[row["analysis_id"]] = json.loads(row["result_json"])
+                ANALYSIS_OWNERS[row["analysis_id"]] = g.user["id"]
+                return redirect(url_for("dashboard", id=row["analysis_id"]))
+            except (json.JSONDecodeError, TypeError):
+                pass
+        if not row.get("repo_url"):
+            return redirect(url_for("home", sample="1"))
+        return redirect(url_for("home", analyze=row["repo_url"]))
     with db_connection() as connection:
         row = connection.execute(
             "SELECT analysis_id, repo_url FROM analysis_history WHERE id = ? AND user_id = ?",
@@ -742,6 +922,16 @@ def open_history(history_id: int):
 @app.route("/history/<int:history_id>/delete", methods=["POST"])
 @login_required
 def delete_history(history_id: int):
+    if supabase_store.is_configured():
+        deleted = supabase_store.delete_analysis_by_history_id(str(g.user["id"]), history_id, session)
+        if not deleted:
+            return jsonify({"error": "Saved repository not found."}), 404
+        analysis_id = deleted["analysis_id"]
+        ANALYSIS_CACHE.pop(analysis_id, None)
+        ANALYSIS_DIRS.pop(analysis_id, None)
+        ANALYSIS_OWNERS.pop(analysis_id, None)
+        flash("Repository removed from your analysis history.", "success")
+        return redirect(url_for("dashboard"))
     with db_connection() as connection:
         row = connection.execute(
             "SELECT analysis_id FROM analysis_history WHERE id = ? AND user_id = ?",
@@ -917,14 +1107,17 @@ def get_history():
     language = request.args.get("language", "").strip()
     sort = request.args.get("sort", "newest")
     limit = min(request.args.get("limit", 10, type=int), 100)
-    with db_connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
-            FROM analysis_history WHERE user_id = ?
-            """,
-            (g.user["id"],),
-        ).fetchall()
+    if supabase_store.is_configured():
+        rows = supabase_store.list_analysis_history(str(g.user["id"]), session)
+    else:
+        with db_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, analysis_id, repo_name, repo_url, analyzed_at, stats_json
+                FROM analysis_history WHERE user_id = ?
+                """,
+                (g.user["id"],),
+            ).fetchall()
     items = []
     for row in rows:
         stats = json.loads(row["stats_json"])

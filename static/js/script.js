@@ -79,6 +79,11 @@ async function handleAnalyzeSubmit(event) {
     if (event) event.preventDefault();
     dismissError();
 
+    if (document.body.dataset.authenticated !== "true") {
+        window.location.href = "/login";
+        return;
+    }
+
     const input = document.getElementById("repo-url-input");
     const repoUrl = input ? input.value.trim() : "";
 
@@ -100,6 +105,12 @@ async function handleAnalyzeSubmit(event) {
             headers: csrfHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ repo_url: repoUrl })
         });
+
+        if (resp.status === 401) {
+            clearInterval(timer);
+            window.location.href = "/login";
+            return;
+        }
 
         const resData = await resp.json();
         clearInterval(timer);
@@ -123,6 +134,10 @@ async function handleAnalyzeSubmit(event) {
 
 async function runSampleDemo() {
     dismissError();
+    if (document.body.dataset.authenticated !== "true") {
+        window.location.href = "/login";
+        return;
+    }
     const loader = document.getElementById("loading-container");
     const btn = document.getElementById("analyze-btn");
     if (loader) loader.classList.remove("hidden");
@@ -135,6 +150,12 @@ async function runSampleDemo() {
             method: "POST",
             headers: csrfHeaders({ "Content-Type": "application/json" })
         });
+
+        if (resp.status === 401) {
+            clearInterval(timer);
+            window.location.href = "/login";
+            return;
+        }
 
         const resData = await resp.json();
         clearInterval(timer);

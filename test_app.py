@@ -27,6 +27,9 @@ class TestCodebaseCopilot(unittest.TestCase):
             key: app.config.get(key)
             for key in ("DATABASE", "SECRET_KEY", "TESTING", "SESSION_COOKIE_SECURE")
         }
+        self.original_supabase_env = {
+            key: os.environ.pop(key, None) for key in ("SUPABASE_URL", "SUPABASE_KEY")
+        }
         self.temp_dir = tempfile.TemporaryDirectory()
         app.config.update(
             DATABASE=os.path.join(self.temp_dir.name, "test.sqlite3"),
@@ -45,6 +48,9 @@ class TestCodebaseCopilot(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
         app.config.update(self.original_config)
+        for key, value in self.original_supabase_env.items():
+            if value is not None:
+                os.environ[key] = value
 
     @staticmethod
     def csrf_token(client, page="/login"):

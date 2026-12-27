@@ -6,6 +6,11 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
+from requests.adapters import HTTPAdapter
+
+_HTTP = requests.Session()
+_HTTP.mount("https://", HTTPAdapter(pool_connections=10, pool_maxsize=10))
+_HTTP.mount("http://", HTTPAdapter(pool_connections=10, pool_maxsize=10))
 
 
 def is_configured() -> bool:
@@ -53,7 +58,7 @@ def _extract_error(resp: requests.Response) -> Tuple[str, str]:
 
 def resolve_login_email(identifier: str) -> Optional[str]:
     """Resolve a username or email to the registered email via RPC."""
-    resp = requests.post(
+    resp = _HTTP.post(
         f"{_base_url()}/rest/v1/rpc/resolve_login_email",
         headers=_headers(),
         json={"p_identifier": identifier},
@@ -67,7 +72,7 @@ def resolve_login_email(identifier: str) -> Optional[str]:
 
 def signup_user(full_name: str, email: str, username: str, password: str) -> Dict[str, Any]:
     """Register a user in Supabase Auth with profile metadata."""
-    resp = requests.post(
+    resp = _HTTP.post(
         f"{_base_url()}/auth/v1/signup",
         headers=_headers(),
         json={
@@ -97,7 +102,7 @@ def signup_user(full_name: str, email: str, username: str, password: str) -> Dic
 
 def login_with_password(email: str, password: str) -> Dict[str, Any]:
     """Authenticate a user with email and password via Supabase Auth."""
-    resp = requests.post(
+    resp = _HTTP.post(
         f"{_base_url()}/auth/v1/token?grant_type=password",
         headers=_headers(),
         json={"email": email, "password": password},
@@ -119,7 +124,7 @@ def refresh_session(refresh_token: str) -> Optional[Dict[str, Any]]:
     """Refresh an expired Supabase Auth access token."""
     if not refresh_token:
         return None
-    resp = requests.post(
+    resp = _HTTP.post(
         f"{_base_url()}/auth/v1/token?grant_type=refresh_token",
         headers=_headers(),
         json={"refresh_token": refresh_token},
@@ -143,7 +148,7 @@ def _request_with_refresh(
     **kwargs: Any,
 ) -> requests.Response:
     token = session_obj.get("sb_access_token")
-    resp = requests.request(
+    resp = _HTTP.request(
         method,
         f"{_base_url()}{path}",
         headers=_headers(token, extra_headers),
@@ -156,7 +161,7 @@ def _request_with_refresh(
             session_obj["sb_access_token"] = refreshed["access_token"]
             if refreshed.get("refresh_token"):
                 session_obj["sb_refresh_token"] = refreshed["refresh_token"]
-            resp = requests.request(
+            resp = _HTTP.request(
                 method,
                 f"{_base_url()}{path}",
                 headers=_headers(refreshed["access_token"], extra_headers),
@@ -245,6 +250,17 @@ def save_analysis_history(
 
 def list_analysis_history(user_id: str, session_obj: Any, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """List analysis_history rows for the authenticated user, newest first."""
+    rows, _ = list_analysis_history_with_count(user_id, session_obj, limit=limit, include_count=False)
+    return rows
+
+
+def list_analysis_history_with_count(
+    user_id: str,
+    session_obj: Any,
+    limit: Optional[int] = None,
+    include_count: bool = True,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """List analysis_history rows and optionally return total count in one request."""
     params: Dict[str, Any] = {
         "user_id": f"eq.{user_id}",
         "select": "id,analysis_id,repo_name,repo_url,analyzed_at,stats_json",
@@ -252,10 +268,17 @@ def list_analysis_history(user_id: str, session_obj: Any, limit: Optional[int] =
     }
     if limit is not None:
         params["limit"] = str(limit)
-    resp = _request_with_refresh("GET", "/rest/v1/analysis_history", session_obj, params=params)
-    if resp.status_code == 200:
-        return resp.json()
-    return []
+    extra_headers = {"Prefer": "count=exact"} if include_count else None
+    resp = _request_with_refresh("GET", "/rest/v1/analysis_history", session_obj, extra_headers=extra_headers, params=params)
+    rows = resp.json() if resp.status_code == 200 else []
+    total = len(rows)
+    content_range = resp.headers.get("Content-Range", "")
+    if "/" in content_range:
+        try:
+            total = int(content_range.split("/")[-1])
+        except ValueError:
+            pass
+    return rows, total
 
 
 def count_analysis_history(user_id: str, session_obj: Any) -> int:

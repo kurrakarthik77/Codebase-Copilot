@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 </head>
 <body class="auth-page">
     <main class="auth-layout">
@@ -31,10 +31,10 @@
                 <label for="username">Username</label>
                 <input id="username" name="username" type="text" value="{{ values.username }}" autocomplete="username" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+">
                 <label for="password">Password</label>
-                <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" aria-describedby="password-hint">
-                <small id="password-hint" class="field-hint">Use at least 12 characters.</small>
+                <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128" aria-describedby="password-hint">
+                <small id="password-hint" class="field-hint">Use at least 8 characters.</small>
                 <label for="confirm_password">Confirm password</label>
-                <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+                <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" required minlength="8" maxlength="128">
                 <button class="btn btn-primary auth-submit" type="submit">Create account</button>
             </form>
             <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>

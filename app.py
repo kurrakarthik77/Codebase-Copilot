@@ -6,6 +6,7 @@ import zipfile
 import tempfile
 import sqlite3
 import secrets
+import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
@@ -55,14 +56,38 @@ def _load_local_env() -> None:
 
 
 _load_local_env()
+
+
+def _resolve_secret_key() -> str:
+    """Return a stable session secret across restarts and serverless instances."""
+    explicit = os.getenv("SECRET_KEY", "").strip()
+    if explicit:
+        return explicit
+    seed = f"{os.getenv('SUPABASE_URL', '')}:{os.getenv('SUPABASE_KEY', '')}"
+    if seed != ":":
+        return hashlib.sha256(f"codebase-copilot-session:{seed}".encode("utf-8")).hexdigest()
+    return secrets.token_hex(32)
+
+
+MIN_PASSWORD_LENGTH = 8
+
 app.config.update(
-    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+    SECRET_KEY=_resolve_secret_key(),
     DATABASE=os.getenv("DATABASE_PATH") or str(BASE_DIR / "instance" / "codebase_copilot.sqlite3"),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "").lower() in {"1", "true", "yes"},
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+    SEND_FILE_MAX_AGE_DEFAULT=86400,
 )
+
+
+@app.after_request
+def add_static_cache_headers(response: Response) -> Response:
+    """Cache static assets in browsers to speed up page loads and refreshes."""
+    if request.path.startswith("/static/") and response.status_code == 200:
+        response.headers.setdefault("Cache-Control", "public, max-age=86400")
+    return response
 
 
 def get_db() -> sqlite3.Connection:
@@ -561,8 +586,8 @@ def signup():
             errors.append("Enter a valid email address.")
         if not re.fullmatch(r"[A-Za-z0-9_]{3,30}", values["username"]):
             errors.append("Username must be 3–30 characters using letters, numbers, or underscores.")
-        if len(password) < 12 or len(password) > 128:
-            errors.append("Password must be between 12 and 128 characters.")
+        if len(password) < MIN_PASSWORD_LENGTH or len(password) > 128:
+            errors.append(f"Password must be between {MIN_PASSWORD_LENGTH} and 128 characters.")
         if password != confirm_password:
             errors.append("Passwords do not match.")
 
@@ -624,7 +649,52 @@ def signup():
                         errors.append("This username is already taken.")
     return render_template("signup.html", errors=errors, values=values)
 
+def _lookup_local_user(identifier: str, password: str) -> Optional[sqlite3.Row]:
+    """Check if a legacy local SQLite user exists with matching credentials."""
+    db_path = Path(app.config["DATABASE"])
+    if not db_path.is_file():
+        return None
+    try:
+        with db_connection() as connection:
+            user = connection.execute(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE OR username = ? COLLATE NOCASE",
+                (identifier, identifier),
+            ).fetchone()
+        if user and check_password_hash(user["password_hash"], password):
+            return user
+    except sqlite3.Error:
+        return None
+    return None
+
+
+def _complete_supabase_login(auth_res: Dict[str, Any], email: str, next_url: str):
+    """Populate Flask session from a successful Supabase Auth response and redirect."""
+    auth_user = auth_res.get("user") or {}
+    user_id = auth_user.get("id")
+    session.clear()
+    session["user_id"] = user_id
+    session["sb_access_token"] = auth_res.get("access_token")
+    session["sb_refresh_token"] = auth_res.get("refresh_token")
+    profile = supabase_store.get_profile(str(user_id), session) if user_id else None
+    if not profile:
+        meta = auth_user.get("user_metadata") or {}
+        profile = {
+            "id": user_id,
+            "full_name": meta.get("full_name", ""),
+            "email": auth_user.get("email", email),
+            "username": meta.get("username", (email or "").split("@")[0]),
+        }
+    session["sb_user"] = profile
+    csrf_token()
+    if request.form.get("remember_me") == "on":
+        session.permanent = True
+    if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
+        return redirect(next_url)
+    return redirect(url_for("dashboard"))
+
+
 @app.route("/login", methods=["GET", "POST"])
+@app.route("/login/", methods=["GET", "POST"])
 def login():
     if g.user:
         return redirect(url_for("dashboard"))
@@ -639,32 +709,33 @@ def login():
             email = identifier.lower() if "@" in identifier else supabase_store.resolve_login_email(identifier)
             auth_res = supabase_store.login_with_password(email, password) if email else {"ok": False, "code": ""}
             if auth_res.get("ok"):
-                auth_user = auth_res.get("user") or {}
-                user_id = auth_user.get("id")
-                session.clear()
-                session["user_id"] = user_id
-                session["sb_access_token"] = auth_res.get("access_token")
-                session["sb_refresh_token"] = auth_res.get("refresh_token")
-                profile = supabase_store.get_profile(str(user_id), session) if user_id else None
-                if not profile:
-                    meta = auth_user.get("user_metadata") or {}
-                    profile = {
-                        "id": user_id,
-                        "full_name": meta.get("full_name", ""),
-                        "email": auth_user.get("email", email),
-                        "username": meta.get("username", (email or "").split("@")[0]),
-                    }
-                session["sb_user"] = profile
-                csrf_token()
-                if request.form.get("remember_me") == "on":
-                    session.permanent = True
-                if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
-                    return redirect(next_url)
-                return redirect(url_for("dashboard"))
+                return _complete_supabase_login(auth_res, email or "", next_url)
             if (auth_res.get("code") or "").lower() == "email_not_confirmed":
                 error = "Please confirm your email address before logging in (check your inbox)."
             else:
-                error = "Email/username or password is incorrect."
+                # Fallback: migrate legacy local SQLite account into Supabase Auth on first login
+                legacy_user = _lookup_local_user(identifier, password)
+                if legacy_user:
+                    migrated = supabase_store.signup_user(
+                        legacy_user["full_name"],
+                        legacy_user["email"],
+                        legacy_user["username"],
+                        password,
+                    )
+                    if migrated.get("ok"):
+                        if migrated.get("access_token"):
+                            return _complete_supabase_login(migrated, legacy_user["email"], next_url)
+                        flash("Your account was migrated. Please check your email to confirm, then log in.", "success")
+                        return redirect(url_for("login"))
+                    retry_res = supabase_store.login_with_password(legacy_user["email"], password)
+                    if retry_res.get("ok"):
+                        return _complete_supabase_login(retry_res, legacy_user["email"], next_url)
+                    if (retry_res.get("code") or "").lower() == "email_not_confirmed":
+                        error = "Please confirm your email address before logging in (check your inbox)."
+                    else:
+                        error = "Email/username or password is incorrect."
+                else:
+                    error = "Email/username or password is incorrect."
         else:
             with db_connection() as connection:
                 user = connection.execute(
@@ -700,8 +771,7 @@ def dashboard():
             return redirect(url_for("dashboard"))
         return render_template("dashboard.html")
     if supabase_store.is_configured():
-        rows = supabase_store.list_analysis_history(str(g.user["id"]), session, limit=20)
-        total_count = supabase_store.count_analysis_history(str(g.user["id"]), session)
+        rows, total_count = supabase_store.list_analysis_history_with_count(str(g.user["id"]), session, limit=20)
     else:
         with db_connection() as connection:
             rows = connection.execute(
@@ -804,8 +874,8 @@ def profile():
                 verify = supabase_store.login_with_password(g.user["email"], current_password)
                 if not verify.get("ok"):
                     errors.append("Your current password is incorrect.")
-                elif len(new_password) < 12 or len(new_password) > 128:
-                    errors.append("New password must be between 12 and 128 characters.")
+                elif len(new_password) < MIN_PASSWORD_LENGTH or len(new_password) > 128:
+                    errors.append(f"New password must be between {MIN_PASSWORD_LENGTH} and 128 characters.")
                 elif new_password != confirm_password:
                     errors.append("New passwords do not match.")
                 else:

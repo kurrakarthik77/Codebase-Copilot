@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/static/css/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 </head>
 <body class="landing-page">
     <!-- Navigation Bar -->
@@ -19,24 +19,34 @@
                 <span class="logo-text">CODEBASE <strong>COPILOT</strong></span>
                 <span class="badge-tag">AI Multi-Agent</span>
             </div>
-            <div class="hamburger-wrap">
-                <button id="hamburger-button" class="hamburger-button" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="hamburger-menu">
-                    <span></span><span></span><span></span>
-                </button>
-                <nav id="hamburger-menu" class="hamburger-menu" aria-label="Main navigation">
+            <div class="nav-actions">
+                <div class="nav-links-inline">
                     {% if current_user %}
-                    <a href="{{ url_for('dashboard') }}"><span>▦</span> Dashboard</a>
-                    <a href="{{ url_for('repository_history') }}"><span>⌛</span> My Repository History</a>
-                    <a href="{{ url_for('profile') }}"><span>◉</span> Profile</a>
-                    <form action="{{ url_for('logout') }}" method="post">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button type="submit"><span>↪</span> Logout</button>
-                    </form>
+                    <a class="btn btn-outline-sm" href="{{ url_for('dashboard') }}">Dashboard</a>
                     {% else %}
-                    <a href="{{ url_for('login') }}"><span>→</span> Login</a>
-                    <a href="{{ url_for('signup') }}"><span>＋</span> Create Account</a>
+                    <a class="btn btn-outline-sm" href="{{ url_for('login') }}">Log in</a>
+                    <a class="btn btn-primary-sm" href="{{ url_for('signup') }}">Sign up</a>
                     {% endif %}
-                </nav>
+                </div>
+                <div class="hamburger-wrap">
+                    <button id="hamburger-button" class="hamburger-button" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="hamburger-menu">
+                        <span></span><span></span><span></span>
+                    </button>
+                    <nav id="hamburger-menu" class="hamburger-menu" aria-label="Main navigation">
+                        {% if current_user %}
+                        <a href="{{ url_for('dashboard') }}"><span>▦</span> Dashboard</a>
+                        <a href="{{ url_for('repository_history') }}"><span>⌛</span> My Repository History</a>
+                        <a href="{{ url_for('profile') }}"><span>◉</span> Profile</a>
+                        <form action="{{ url_for('logout') }}" method="post">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit"><span>↪</span> Logout</button>
+                        </form>
+                        {% else %}
+                        <a href="{{ url_for('login') }}"><span>→</span> Login</a>
+                        <a href="{{ url_for('signup') }}"><span>＋</span> Create Account</a>
+                        {% endif %}
+                    </nav>
+                </div>
             </div>
         </div>
     </header>
@@ -177,6 +187,6 @@
         <p>Codebase Copilot • Built for Developers • Pure Static Intelligence Engine</p>
     </footer>
 
-    <script src="/static/js/script.js"></script>
+    <script src="/static/js/script.js" defer></script>
 </body>
 </html>

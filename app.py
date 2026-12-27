@@ -604,14 +604,18 @@ def signup():
                     )
                     if result.get("ok"):
                         if result.get("access_token"):
-                            flash("Your account is ready. Please log in.", "success")
-                        else:
-                            flash("Account created! Please check your email to confirm, then log in.", "success")
+                            return _complete_supabase_login(result, values["email"], "")
+                        flash("Account created! Please check your email to confirm, then log in.", "success")
                         return redirect(url_for("login"))
                     code = (result.get("code") or "").lower()
                     err_msg = result.get("error") or "Could not create account."
                     if "already" in err_msg.lower() or "exists" in code:
                         errors.append("An account with this email address already exists.")
+                    elif "rate_limit" in code or "rate limit" in err_msg.lower():
+                        errors.append(
+                            "Supabase email rate limit reached (2 confirmation emails/hour on the default tier). "
+                            "Please log in with your existing account, or disable 'Confirm email' in Supabase Dashboard -> Authentication -> Providers -> Email."
+                        )
                     else:
                         errors.append(err_msg)
             else:
